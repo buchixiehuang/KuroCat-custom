@@ -1,6 +1,10 @@
 # KuroCat Windows 定制版
 
-基于 chanke17/KuroCat，增加指针皮肤及大小设置、仅摸头呼噜、
+这是基于 [chanke17/KuroCat v1.7.3](https://github.com/chanke17/KuroCat) 的第三方定制版，由 buchixiehuang 维护。
+
+感谢原作者 **chanke17** 及所有原版贡献者创造了 KuroCat！本仓库保留原项目 MIT 许可证和版权声明。
+
+本定制版增加指针皮肤及大小设置、仅摸头呼噜、
 可跟随的大银色垃圾桶、回收计数动画及可调音量的三声渐弱入桶音效。
 
 从[定制版 Releases](https://github.com/buchixiehuang/KuroCat-custom/releases/latest)下载 Windows x64 程序。

@@ -1,6 +1,9 @@
 # KuroCat Custom for Windows
 
-Custom Windows build based on chanke17/KuroCat, maintained by buchixiehuang.
+Third-party custom Windows build based on [chanke17/KuroCat v1.7.3](https://github.com/chanke17/KuroCat), maintained by buchixiehuang.
+
+Thank you to original author **chanke17** and all upstream contributors for creating KuroCat.
+The upstream MIT license and copyright notices are preserved.
 Includes cursor skins and sizing, head-petting purr mode, file recycling with a following silver bin,
 cat-eye coloured feedback, and three fading bin impacts with volume control.
 
