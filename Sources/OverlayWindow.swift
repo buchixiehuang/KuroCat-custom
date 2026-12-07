@@ -257,6 +257,7 @@ final class CatCanvasView: NSView {
     var onUserInteraction: (() -> Void)?
     /// A `.kurocat` dropped onto the cat is imported and worn right away.
     var onDropSkinFiles: (([URL]) -> Void)?
+    var onDropTrashFiles: (([URL]) -> Void)?
 
     /// Extra transparent space reserved above the cat canvas, so the hourly
     /// toast pill (60pt above the head) never gets clipped by the view bounds.
@@ -332,6 +333,7 @@ final class CatCanvasView: NSView {
                                        toastActive: toastActive, toastProgress: toastProgress)
 
         if physics.sleepiness >= 0.95,
+           physics.fileDropProgress <= 0.005,
            CatRenderer.canSplitLayers(physics: physics, skin: skin),
            settings.showsKeyboardMarquee,
            !currentPose.hasEffects {
@@ -745,19 +747,60 @@ final class CatCanvasView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        SkinDropView.fileURLs(from: sender, kurocatOnly: true).isEmpty ? [] : .copy
+        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: false)
+        guard !urls.isEmpty else { return [] }
+        physics.fileDropActive = true
+        physics.fileDropProgress = 1
+        updateTrashCanTarget(sender)
+        needsDisplay = true
+        return .copy
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingEntered(sender)
+        guard !SkinDropView.fileURLs(from: sender, kurocatOnly: false).isEmpty else { return [] }
+        updateTrashCanTarget(sender)
+        needsDisplay = true
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        physics.fileDropActive = false
+        physics.fileDropHover = false
+        physics.fileDropProgress = 0
+        needsDisplay = true
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: true)
+        let urls = SkinDropView.fileURLs(from: sender, kurocatOnly: false)
         guard !urls.isEmpty else { return false }
+        updateTrashCanTarget(sender)
+        let toTrash = physics.fileDropHover
+        physics.fileDropActive = false
+        physics.fileDropHover = false
+        physics.fileDropProgress = 0
+        needsDisplay = true
         // Import after the drag session ends so an error alert never blocks the drag source.
-        DispatchQueue.main.async { [weak self] in self?.onDropSkinFiles?(urls) }
+        DispatchQueue.main.async { [weak self] in
+            if toTrash { self?.onDropTrashFiles?(Array(urls.prefix(4096))) }
+            else {
+                let skins = urls.filter { ["kurocat", "kurokb"].contains($0.pathExtension.lowercased()) || $0.lastPathComponent.lowercased() == "keyboard.json" }
+                if !skins.isEmpty { self?.onDropSkinFiles?(skins) }
+            }
+        }
         return true
+    }
+
+    private func updateTrashCanTarget(_ sender: NSDraggingInfo) {
+        guard window != nil else { return }
+        let local = convert(sender.draggingLocation, from: nil)
+        let sx = max(0.01, bounds.width)
+        let totalCanvasH = CatPhysics.canvasSize.height + CatCanvasView.contentTopInset
+        let x = local.x * CatPhysics.canvasSize.width / sx
+        let y = local.y * totalCanvasH / max(0.01, bounds.height) - CatCanvasView.contentTopInset
+        physics.fileDropX = max(27, min(CatPhysics.canvasSize.width - 27, x))
+        let canY: CGFloat = 246
+        physics.fileDropHover = x >= physics.fileDropX - 35 && x <= physics.fileDropX + 35
+            && y >= canY - 29 && y <= canY + 13
     }
 
     // MARK: - Toast API (hourly announcement pill)
@@ -1694,7 +1737,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let cardW: CGFloat = winW - padX * 2
 
         let root = FlippedView(frame: NSRect(x: 0, y: 0, width: winW, height: winH))
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.6.0"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.4"
 
         // MARK: Minimal Typographic Header (no logo, no bulky banner card)
         let titleLbl = NSTextField(labelWithString: tr("KuroCat 设置", "KuroCat Settings", "Настройки KuroCat"))
@@ -2086,9 +2129,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 purrP.addItems(withTitles: [
                     tr("关闭", "Off", "Выкл."),
                     tr("摸头与睡觉（默认）", "Pet & Sleep (Default)", "Поглаживание и сон"),
-                    tr("常驻白噪音（生气/眩晕停止）", "Always White Noise", "Постоянное (белый шум)")
+                    tr("常驻白噪音（生气/眩晕停止）", "Always White Noise", "Постоянное (белый шум)"),
+                    tr("仅摸头时", "Only While Head Petting", "Только при поглаживании головы")
                 ])
-                purrP.selectItem(at: max(0, min(2, s.purrMode)))
+                purrP.selectItem(at: max(0, min(3, s.purrMode)))
                 purrP.target = self
                 purrP.action = #selector(onPurrSelected)
                 card.addSubview(purrP); purrPopup = purrP
@@ -2428,7 +2472,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func onPurrSelected() {
-        let idx = max(0, min(2, purrPopup?.indexOfSelectedItem ?? 1))
+        let idx = max(0, min(3, purrPopup?.indexOfSelectedItem ?? 1))
         CatSettings.shared.purrMode = idx
         purrSlider?.isEnabled = idx != 0
         KeySoundEngine.shared.configurePurr(mode: idx, volume: CatSettings.shared.purrVolume)

@@ -44,12 +44,12 @@ public:
     }
 
     // Drive continuous purr envelope from cat mood values.
-    void updatePurrMood(float petIntensity, float sleepiness, float lieIntensity,
+    void updatePurrMood(float petIntensity, float headPetIntensity, float sleepiness, float lieIntensity,
                         float angerIntensity, float dizzyIntensity, float scruffDizzyIntensity) {
         float target, gain;
         {
             std::lock_guard<std::mutex> lock(cfgMutex_);
-            target = keysound::purrTargetLevel(purrMode_, petIntensity, sleepiness, lieIntensity,
+            target = keysound::purrTargetLevel(purrMode_, petIntensity, headPetIntensity, sleepiness, lieIntensity,
                                                angerIntensity, dizzyIntensity, scruffDizzyIntensity);
             lastPurrTarget_ = target;
             gain = purrGain_;
@@ -73,6 +73,26 @@ public:
         }
         if (gain <= 1e-5f) return;
         mixer_.triggerPurrPreview(gain);
+        wakeAudio();
+    }
+
+    void trashDrop(int volume) {
+        const float gain = keysound::volumeGain(volume);
+        if (gain <= 0.f) return;
+        static const keysound::ClipPtr clip = [] {
+            auto sound = std::make_shared<keysound::Clip>();
+            HMODULE module = GetModuleHandleW(nullptr);
+            HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(201), RT_RCDATA);
+            if (!resource) return sound;
+            const DWORD size = SizeofResource(module, resource);
+            const auto* pcm = static_cast<const int16_t*>(LockResource(LoadResource(module, resource)));
+            if (!pcm || size % sizeof(int16_t)) return sound;
+            sound->samples.reserve(size / sizeof(int16_t));
+            for (DWORD i = 0; i < size / sizeof(int16_t); ++i)
+                sound->samples.push_back(pcm[i] / 32768.f);
+            return sound;
+        }();
+        mixer_.trigger(clip, gain);
         wakeAudio();
     }
 

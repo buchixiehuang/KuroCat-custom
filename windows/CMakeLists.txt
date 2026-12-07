@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(KuroCat LANGUAGES CXX)
+project(KuroCat LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,7 @@ add_executable(KuroCat WIN32
     src/main.cpp
     src/Smtc.cpp
     resource.rc
+    cursors.rc
     app.manifest
 )
 

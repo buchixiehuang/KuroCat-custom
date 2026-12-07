@@ -342,6 +342,29 @@ public:
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 
+    static void drawFileTrashCan(cairo_t* cr, const CatPhysics& physics) {
+        const double t = std::clamp((double)physics.fileDropProgress, 0.0, 1.0);
+        if (t <= 0.005) return;
+        const double x = std::clamp((double)physics.fileDropX, 27.0, CatPhysics::CanvasWidth - 27.0);
+        const double y = 246.0 + (1.0 - t) * 44.0;
+        cairo_save(cr);
+        cairo_translate(cr, x, y);
+        cairo_set_line_width(cr, 2.0);
+        cairo_set_source_rgba(cr, 0.14, 0.145, 0.16, 0.92 * t);
+        cairo_arc(cr, 0, 11, 19, 0, PI); cairo_close_path(cr); cairo_fill(cr);
+        cairo_set_source_rgba(cr, 0.47, 0.51, 0.56, 0.92 * t);
+        cairo_rectangle(cr, -18, -4, 36, 30); cairo_fill_preserve(cr); cairo_stroke(cr);
+        cairo_set_source_rgba(cr, 0.76, 0.79, 0.82, 0.94 * t);
+        cairo_rectangle(cr, -22, -11, 44, 8); cairo_fill_preserve(cr); cairo_stroke(cr);
+        cairo_set_source_rgba(cr, 0.14, 0.145, 0.16, 0.92 * t);
+        cairo_arc(cr, 0, -12, 7, PI, 2 * PI); cairo_stroke(cr);
+        if (physics.fileDropHover) cairo_set_source_rgba(cr, 0.58, 0.83, 0.42, 0.96 * t);
+        else cairo_set_source_rgba(cr, 0.20, 0.22, 0.25, 0.96 * t);
+        cairo_save(cr); cairo_translate(cr, 0, -6); cairo_scale(cr, 15, 2.7);
+        cairo_arc(cr, 0, 0, 1, 0, 2 * PI); cairo_fill(cr); cairo_restore(cr);
+        cairo_restore(cr);
+    }
+
     static void draw(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings, const SkinSpec& skin, const KeyboardSkinSpec& kbSkin) {
         whiteOutlineEnabled() = settings.whiteOutline;
         cairo_matrix_t baseMatrix;
@@ -362,7 +385,6 @@ public:
             cairo_scale(cr, -1.0, 1.0);
         }
         cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
-
         float scruff = std::clamp(physics.scruffDrag.value, 0.0f, 1.0f);
         float lie = std::clamp(physics.lieIntensity.value, 0.0f, 1.0f);
         float dizzy = std::clamp(physics.dizzyIntensity.value, 0.0f, 1.0f);
@@ -373,6 +395,7 @@ public:
                 drawFloatingKeycaps(cr, physics, settings.flipHorizontal);
             }
             cairo_restore(cr);
+            drawFileTrashCan(cr, physics);
             if (settings.isEditMode) {
                 drawEditOverlay(cr, settings.scale, settings.rotationDeg, settings.flipHorizontal);
             }
@@ -385,6 +408,7 @@ public:
                 drawFloatingKeycaps(cr, physics, settings.flipHorizontal);
             }
             cairo_restore(cr);
+            drawFileTrashCan(cr, physics);
             if (settings.isEditMode) {
                 drawEditOverlay(cr, settings.scale, settings.rotationDeg, settings.flipHorizontal);
             }
@@ -401,6 +425,7 @@ public:
                 drawFloatingKeycaps(cr, physics, settings.flipHorizontal);
             }
             cairo_restore(cr);
+            drawFileTrashCan(cr, physics);
             if (settings.isEditMode) {
                 drawEditOverlay(cr, settings.scale, settings.rotationDeg, settings.flipHorizontal);
             }
@@ -427,6 +452,7 @@ public:
             drawStandardCatAndEffects(cr, physics, settings, skin, true);
         }
         cairo_restore(cr);
+        drawFileTrashCan(cr, physics);
 
         if (settings.isEditMode) {
             drawEditOverlay(cr, settings.scale, settings.rotationDeg, settings.flipHorizontal);

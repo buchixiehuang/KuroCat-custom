@@ -18,6 +18,7 @@
 #include <vector>
 #include <initializer_list>
 #include <algorithm>
+#include <filesystem>
 #include <unistd.h>
 #include "KeyMap.hpp"
 #include "../../shared/UpdateVerify.hpp"
@@ -30,6 +31,7 @@
 #include "KeySoundPlayer.hpp"
 #include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
+#include "../../shared/FileTrash.hpp"
 
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -43,7 +45,7 @@
 #include <fcntl.h>
 #include <glib-unix.h>
 
-#define KUROCAT_VERSION_STR "1.7.3"
+#define KUROCAT_VERSION_STR "1.7.4"
 static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
@@ -1339,21 +1341,79 @@ static bool importDroppedFile(LinuxApp& app, const std::string& path, bool stric
 struct DropBatch {
     gchar** uris = nullptr;
     bool strictExt = false;
+    bool overCan = false;
 };
 
-static void onDragDataReceived(GtkWidget*, GdkDragContext*, gint, gint,
+static gboolean onFileDragMotion(GtkWidget* widget, GdkDragContext* context, gint x, gint y, guint time, gpointer) {
+    if (!g_app || widget != g_app->window) return FALSE;
+    const double sx = (double)gtk_widget_get_allocated_width(widget) / CatPhysics::CanvasWidth;
+    const double sy = (double)gtk_widget_get_allocated_height(widget) / CatPhysics::CanvasHeight;
+    const float cx = (float)(x / std::max(0.01, sx));
+    const float cy = (float)(y / std::max(0.01, sy));
+    g_app->physics.fileDropActive = true;
+    g_app->physics.fileDropX = std::clamp(cx, 27.0f, CatPhysics::CanvasWidth - 27.0f);
+    g_app->physics.fileDropProgress = 1.0f;
+    const float canX = g_app->physics.fileDropX;
+    g_app->physics.fileDropHover = filetrash::isTrashCanHit(1.0f,
+        {canX - 17.0f, 235.0f, canX + 17.0f, 241.0f}, {cx, cy});
+    gdk_drag_status(context, GDK_ACTION_COPY, time);
+    gtk_widget_queue_draw(widget);
+    return TRUE;
+}
+
+static void onFileDragLeave(GtkWidget* widget, GdkDragContext*, guint, gpointer) {
+    if (g_app && widget == g_app->window) {
+        g_app->physics.fileDropActive = false;
+        g_app->physics.fileDropHover = false;
+        g_app->physics.fileDropProgress = 0.0f;
+    }
+    gtk_widget_queue_draw(widget);
+}
+
+static void onDragDataReceived(GtkWidget* widget, GdkDragContext*, gint x, gint y,
                                GtkSelectionData* data, guint, guint, gpointer userData) {
     gchar** uris = gtk_selection_data_get_uris(data);
     if (!uris) return;
-    auto* batch = new DropBatch{ uris, userData != nullptr };
+    const double sx = (double)gtk_widget_get_allocated_width(widget) / CatPhysics::CanvasWidth;
+    const double sy = (double)gtk_widget_get_allocated_height(widget) / CatPhysics::CanvasHeight;
+    const float cx = (float)(x / std::max(0.01, sx));
+    const float cy = (float)(y / std::max(0.01, sy));
+    const float canX = g_app ? g_app->physics.fileDropX : 180.0f;
+    const bool overCan = g_app && widget == g_app->window && filetrash::isTrashCanHit(g_app->physics.fileDropProgress,
+        {canX - 17.0f, 235.0f, canX + 17.0f, 241.0f}, {cx, cy});
+    auto* batch = new DropBatch{ uris, userData != nullptr, overCan };
     g_idle_add(+[](gpointer p) -> gboolean {
         auto* b = static_cast<DropBatch*>(p);
+        int moved = 0;
+        std::string failure;
         for (int i = 0; b->uris[i] && g_app; ++i) {
+            if (i >= 4096) break;
             gchar* file = g_filename_from_uri(b->uris[i], nullptr, nullptr);
             if (file) {
-                importDroppedFile(*g_app, file, b->strictExt);
+                if (b->overCan) {
+                    const std::filesystem::path path = std::filesystem::u8path(file);
+                    const std::filesystem::path home = std::filesystem::u8path(g_get_home_dir());
+                    if (filetrash::isSafeTrashTarget(path, home)) {
+                        GFile* target = g_file_new_for_path(file);
+                        GError* error = nullptr;
+                        if (g_file_trash(target, nullptr, &error)) ++moved;
+                        else if (error && failure.empty()) failure = error->message;
+                        if (error) g_error_free(error);
+                        g_object_unref(target);
+                    } else if (failure.empty()) failure = T("该路径不能安全地移入回收站。", "That path cannot be safely moved to Trash.", "Этот путь нельзя безопасно переместить в корзину.");
+                } else {
+                    importDroppedFile(*g_app, file, b->strictExt);
+                }
                 g_free(file);
             }
+        }
+        if (g_app && b->overCan) {
+            g_app->physics.fileDropActive = false;
+            g_app->physics.fileDropHover = false;
+            g_app->physics.fileDropProgress = 0.0f;
+            if (moved > 0) showMessage(GTK_MESSAGE_INFO, T("已移入回收站", "Moved to Trash", "Перемещено в корзину"),
+                TS("已移入回收站的项目：" + std::to_string(moved), "Items moved to Trash: " + std::to_string(moved), "Перемещено в корзину: " + std::to_string(moved)));
+            if (!failure.empty()) showMessage(GTK_MESSAGE_ERROR, T("无法移入回收站", "Couldn't move to Trash", "Не удалось переместить в корзину"), failure);
         }
         g_strfreev(b->uris);
         delete b;
@@ -1367,6 +1427,8 @@ static void enableSkinDrop(GtkWidget* widget, bool gtkHighlight = true, bool str
     gtk_drag_dest_set(widget, gtkHighlight ? GTK_DEST_DEFAULT_ALL : (GtkDestDefaults)(GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_DROP),
                       nullptr, 0, GDK_ACTION_COPY);
     gtk_drag_dest_add_uri_targets(widget);
+    g_signal_connect(widget, "drag-motion", G_CALLBACK(onFileDragMotion), nullptr);
+    g_signal_connect(widget, "drag-leave", G_CALLBACK(onFileDragLeave), nullptr);
     g_signal_connect(widget, "drag-data-received", G_CALLBACK(onDragDataReceived),
                      (gpointer)(intptr_t)(strictExt ? 1 : 0));
 }
@@ -2403,9 +2465,10 @@ static void showSettingsWindow() {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("关闭", "Off", "Выкл."));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("摸头与睡觉（默认）", "Pet & Sleep (Default)", "Поглаживание и сон"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("常驻白噪音（生气/眩晕停止）", "Always White Noise", "Постоянное (белый шум)"));
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setPurrCombo), tr("仅摸头时", "Only While Head Petting", "Только при поглаживании головы"));
         g_signal_connect(app.setPurrCombo, "changed", G_CALLBACK(+[](GtkComboBox* cb, gpointer) {
             if (g_app->settingsUpdating) return;
-            g_app->settings.purrMode = std::clamp((int)gtk_combo_box_get_active(cb), 0, 2);
+            g_app->settings.purrMode = std::clamp((int)gtk_combo_box_get_active(cb), 0, 3);
             g_app->settings.save();
             g_app->keySound.configurePurr(g_app->settings.purrMode, g_app->settings.purrVolume);
             g_app->keySound.previewPurr();
@@ -2631,12 +2694,15 @@ static void showChangelogDialog() {
     auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
     std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
     std::string body = tr(
+        "• 桌面文件回收：拖动文件到小猫附近时会伸出垃圾桶；将文件放入桶口后移入系统回收站，可还原。皮肤文件拖到桶口会按回收处理，拖到其他位置仍保留导入功能。\n\n"
         "• 紧急修复与致歉：已移除 v1.7.2 中导致贴边卡死和闪退的「拖到屏幕边缘只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n"
         "• 稳定性与防护修复：加固 AT-SPI 密码框焦点事件的 GVariant 类型校验，避免畸形 D-Bus 参数引发崩溃。\n\n"
         "• 保留 v1.7.2 核心改进：AT-SPI 密码框自动闭眼隐私保护、MPRIS 播放器（含浏览器）耳机识别、PangoCairo 字形回退以及 XWayland/OBS/呼噜声与缓存优化。",
+        "• Desktop file trash: Drag files near the cat to reveal a small trash can. Dropping into its opening moves them to the system Trash, where they can be restored. Skin files dropped into the can are trashed; skin drops elsewhere still import as before.\n\n"
         "• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked past a screen edge in v1.7.2 is automatically returned inside the screen on launch.\n\n"
         "• Stability Hardening: Added strict GVariant type validation for AT-SPI password focus events to guard against malformed D-Bus arguments.\n\n"
         "• Kept from v1.7.2: AT-SPI password-field eye closure, MPRIS headphone detection (including browsers), PangoCairo glyph fallback, and XWayland/OBS/purr & cache fixes.",
+        "• Корзина для файлов: при перетаскивании файлов к котику появляется небольшая корзина. Если отпустить файл над её отверстием, он попадёт в системную корзину, откуда его можно восстановить. Файлы скинов, брошенные в корзину, удаляются туда; при сбросе в другое место сохраняется импорт скина.\n\n"
         "• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция за краем экрана автоматически возвращается внутрь экрана.\n\n"
         "• Повышение стабильности: усилена проверка типов GVariant в событиях фокуса AT-SPI для защиты от некорректных сообщений D-Bus.\n\n"
         "• Сохранено из v1.7.2: закрытие глаз на паролях через AT-SPI, наушники по MPRIS (включая браузеры), подбор шрифтов PangoCairo и исправления XWayland/OBS/звука."
@@ -3497,6 +3563,7 @@ static gboolean onFrameTick(gpointer) {
                             g_app->input, g_app->settings, curSkin.typingStyle, curSkin.renderStyle, isClassicBuiltIn);
     }
     g_app->keySound.updatePurrMood(std::max(g_app->physics.petHeadIntensity, g_app->physics.petBodyIntensity),
+                                   g_app->physics.petHeadIntensity,
                                    g_app->physics.sleepiness,
                                    g_app->physics.lieIntensity.value,
                                    g_app->physics.angerIntensity.value,

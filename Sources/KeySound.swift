@@ -12,7 +12,7 @@ enum KeySoundProfile: Int, CaseIterable {
 
 /// Persisted as an Int ("KuroCat.PurrMode"); keep the raw values stable.
 enum PurrMode: Int, CaseIterable {
-    case off = 0, petOrSleep = 1, always = 2
+    case off = 0, petOrSleep = 1, always = 2, headPetOnly = 3
 }
 
 private struct KeySoundRng {
@@ -179,13 +179,14 @@ enum KeySoundSynth {
 
     /// Unified mood -> normalized purr intensity [0, 1] shared across platforms.
     /// Petting or sleeping drives cozy purring; anger or dizziness always stops it.
-    static func purrTargetLevel(mode: PurrMode, petIntensity: Float, sleepiness: Float,
+    static func purrTargetLevel(mode: PurrMode, petIntensity: Float, headPetIntensity: Float, sleepiness: Float,
                                 lieIntensity: Float, angerIntensity: Float,
                                 dizzyIntensity: Float, scruffDizzyIntensity: Float) -> Float {
         if mode == .off { return 0 }
         if angerIntensity > 0.08 || max(dizzyIntensity, scruffDizzyIntensity) > 0.08 {
             return 0
         }
+        if mode == .headPetOnly { return max(0, min(1, (headPetIntensity - 0.10) / 0.55)) }
         let pet = max(0, min(1, (petIntensity - 0.10) / 0.55))
         let sleep = max(max(0, min(1, (sleepiness - 0.50) / 0.40)) * 0.85,
                         max(0, min(1, lieIntensity)))
@@ -388,10 +389,10 @@ final class KeySoundEngine {
     }
 
     /// Update continuous purr state from current cat mood values.
-    func updatePurrMood(petIntensity: Float, sleepiness: Float, lieIntensity: Float,
+    func updatePurrMood(petIntensity: Float, headPetIntensity: Float, sleepiness: Float, lieIntensity: Float,
                         angerIntensity: Float, dizzyIntensity: Float, scruffDizzyIntensity: Float) {
         let target = KeySoundSynth.purrTargetLevel(
-            mode: purrMode, petIntensity: petIntensity, sleepiness: sleepiness,
+            mode: purrMode, petIntensity: petIntensity, headPetIntensity: headPetIntensity, sleepiness: sleepiness,
             lieIntensity: lieIntensity, angerIntensity: angerIntensity,
             dizzyIntensity: dizzyIntensity, scruffDizzyIntensity: scruffDizzyIntensity
         )

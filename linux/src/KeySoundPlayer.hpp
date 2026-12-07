@@ -44,12 +44,12 @@ public:
     }
 
     // Drive continuous purr envelope from cat mood values.
-    void updatePurrMood(float petIntensity, float sleepiness, float lieIntensity,
+    void updatePurrMood(float petIntensity, float headPetIntensity, float sleepiness, float lieIntensity,
                         float angerIntensity, float dizzyIntensity, float scruffDizzyIntensity) {
         float target, gain;
         {
             std::lock_guard<std::mutex> lock(cfgMutex_);
-            target = keysound::purrTargetLevel(purrMode_, petIntensity, sleepiness, lieIntensity,
+            target = keysound::purrTargetLevel(purrMode_, petIntensity, headPetIntensity, sleepiness, lieIntensity,
                                                angerIntensity, dizzyIntensity, scruffDizzyIntensity);
             lastPurrTarget_ = target;
             gain = purrGain_;

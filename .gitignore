@@ -14,3 +14,11 @@ preview_siamese.png
 
 # Python bytecode (scripts/gen-icons.py, assets/readme/source)
 __pycache__/
+
+# Local builds, comparison executables and generated audio previews
+*.obj
+*.res
+backups/
+.superpowers/
+windows/audio/*-preview.wav
+windows/audio/ping-pong-source.wav

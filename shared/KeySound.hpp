@@ -30,20 +30,23 @@ inline Profile profileFromInt(int v) {
 }
 
 // Cat purring mode persisted as an int in every platform's settings.
-enum class PurrMode : int { Off = 0, PetOrSleep = 1, Ambient = 2 };
+enum class PurrMode : int { Off = 0, PetOrSleep = 1, Ambient = 2, HeadPetOnly = 3 };
 
 inline PurrMode purrModeFromInt(int v) {
-    return (v >= 0 && v <= 2) ? static_cast<PurrMode>(v) : PurrMode::PetOrSleep;
+    return (v >= 0 && v <= 3) ? static_cast<PurrMode>(v) : PurrMode::PetOrSleep;
 }
 
 // Unified mood -> normalized purr intensity [0, 1] shared across platforms.
 // Petting or sleeping drives cozy purring; anger or dizziness always stops it.
-inline float purrTargetLevel(PurrMode mode, float petIntensity, float sleepiness,
+inline float purrTargetLevel(PurrMode mode, float petIntensity, float headPetIntensity, float sleepiness,
                              float lieIntensity, float angerIntensity,
                              float dizzyIntensity, float scruffDizzyIntensity) {
     if (mode == PurrMode::Off) return 0.0f;
     if (angerIntensity > 0.08f || std::max(dizzyIntensity, scruffDizzyIntensity) > 0.08f) {
         return 0.0f;
+    }
+    if (mode == PurrMode::HeadPetOnly) {
+        return std::clamp((headPetIntensity - 0.10f) / 0.55f, 0.0f, 1.0f);
     }
     const float pet = std::clamp((petIntensity - 0.10f) / 0.55f, 0.0f, 1.0f);
     const float sleep = std::max(

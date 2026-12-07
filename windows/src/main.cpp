@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <xinput.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <winhttp.h>
 // MSVC's GDI+ headers call unqualified min()/max() inside inline helpers; NOMINMAX
 // removes the macros, so the std overloads must be visible before <gdiplus.h>.
@@ -40,6 +41,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
     0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64)
 #endif
 #include <string>
+#include <filesystem>
 #include <vector>
 #include <initializer_list>
 #include <unordered_set>
@@ -62,7 +64,10 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "KeySoundPlayer.hpp"
 #include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
+#include "../../shared/FileTrash.hpp"
 #include "Smtc.hpp"
+#include "CursorSkin.hpp"
+#include "RecycleFiles.hpp"
 
 #ifndef AUDCLNT_S_NO_SINGLE_PROCESS
 #define AUDCLNT_S_NO_SINGLE_PROCESS static_cast<HRESULT>(0x0889000DL)
@@ -93,7 +98,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.3";
+constexpr const wchar_t* APP_VERSION = L"1.7.13";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -112,6 +117,8 @@ constexpr UINT WM_UPDATE_DOWNLOAD_DONE = WM_APP + 4;
 constexpr UINT WM_REQUEST_QUIT = WM_APP + 5; // posted by a newer / elevated instance that is taking over
 constexpr UINT_PTR TIMER_RENDER = 1;
 constexpr UINT_PTR TIMER_CHANGELOG = 2;
+constexpr UINT_PTR TIMER_CURSOR_SKIN = 3;
+constexpr UINT_PTR TIMER_PET_CURSOR = 4;
 constexpr int HOTKEY_CLICKTHROUGH_ID = 101;
 UINT g_msgTaskbarCreated = 0;
 
@@ -162,6 +169,8 @@ enum MenuCmd : UINT {
     CMD_OPEN_UPDATE,
     CMD_RELAUNCH_ADMIN,
     CMD_TOGGLE_RUN_AS_ADMIN,
+    CMD_CURSOR_SKIN_BLACK,
+    CMD_CURSOR_SKIN_RESTORE,
     CMD_QUIT,
     CMD_COAT_TABBY,
     CMD_EYE_OLIVE_GOLD,
@@ -279,6 +288,11 @@ struct AppState {
     bool changelogPending = false;
     HWND menuOwnerHwnd = nullptr; // Non-NOACTIVATE helper window so TrackPopupMenu from tray NEVER fails!
     HICON trayIcon = nullptr;
+    HCURSOR petHoverCursor = nullptr;
+    HCURSOR petPressedCursor = nullptr;
+    int petCursorSizePct = 0;
+    bool showPressedCursor = false;
+    CursorSkin cursorSkin;
     NOTIFYICONDATAW nid = {};
 
     CatSettings settings;
@@ -326,6 +340,12 @@ struct AppState {
     bool inContextMenu = false;
     POINT dragStartCursor = {};
     POINT dragStartWinOrigin = {};
+    POINT fileDropStartCursor = {};
+    bool fileDropPointerTracking = false;
+    bool fileDropFromExplorer = false;
+    double trashDropExpires = 0;
+    Pt trashDropOpening{};
+
     bool hasLastHover = false;
     Pt lastHoverCanvas = {};
     std::string statsDay;
@@ -1662,7 +1682,33 @@ void setClickThrough(HWND hwnd, bool transparent) {
     }
 }
 
+void loadInteractionCursors(AppState& app) {
+    const int sizePct = app.cursorSkin.sizePct();
+    if (app.petCursorSizePct == sizePct && app.petHoverCursor && app.petPressedCursor) return;
+    if (app.petHoverCursor) DestroyCursor(app.petHoverCursor);
+    if (app.petPressedCursor) DestroyCursor(app.petPressedCursor);
+    const HINSTANCE module = GetModuleHandleW(nullptr);
+    const int size = (48 * sizePct + 50) / 100;
+    app.petHoverCursor = static_cast<HCURSOR>(LoadImageW(module, MAKEINTRESOURCEW(SWC_NATIVE_HOVER),
+                                                         IMAGE_CURSOR, size, size, LR_DEFAULTCOLOR));
+    if (!app.petHoverCursor) app.petHoverCursor = CursorSkin::loadInteractionCursor(L"FatCat-Cat-Hover.cur", sizePct);
+    app.petPressedCursor = CursorSkin::loadInteractionCursor(L"FatCat-Pressed.ani", sizePct);
+    if (!app.petPressedCursor) {
+        app.petPressedCursor = static_cast<HCURSOR>(LoadImageW(module, MAKEINTRESOURCEW(SWC_NATIVE_PRESSED),
+                                                               IMAGE_CURSOR, size, size, LR_DEFAULTCOLOR));
+    }
+    app.petCursorSizePct = sizePct;
+}
+
+void setOverlayCursor(const AppState& app) {
+    HCURSOR cursor = nullptr;
+    if (app.cursorSkin.enabled())
+        cursor = app.showPressedCursor && app.petPressedCursor ? app.petPressedCursor : app.petHoverCursor;
+    SetCursor(cursor ? cursor : LoadCursorW(nullptr, app.cursorSkin.enabled() ? IDC_ARROW : IDC_HAND));
+}
+
 void tickAndRender(AppState& app);
+static bool isExplorerFileListWindow(HWND source);
 void allowDropsWhenElevated(HWND hwnd);
 void refreshSettingsWindow(AppState& app);
 
@@ -1904,10 +1950,36 @@ bool hasExtensionIgnoreCase(const std::wstring& path, const wchar_t* targetExt) 
     return _wcsicmp(path.c_str() + dot + 1, targetExt) == 0;
 }
 
-void importDroppedFiles(AppState& app, HDROP drop) {
+bool isOverTrash(const AppState& app, Pt point) {
+    const Pt mouth = app.physics.trashOpening();
+    return filetrash::isTrashCanHit(app.physics.fileDropProgress,
+        {mouth.x - 16*CatPhysics::TrashScale, mouth.y - 4*CatPhysics::TrashScale, mouth.x + 16*CatPhysics::TrashScale, mouth.y + 4*CatPhysics::TrashScale}, {point.x, point.y});
+}
+
+bool acceptsReleasedTrashDrop(const AppState& app, Pt point, double now) {
+    const Pt mouth = app.trashDropOpening;
+    return app.trashDropExpires > now && app.physics.trashFeedbackRemaining <= 0.f &&
+        filetrash::isTrashCanHit(1.f, {mouth.x-16.f*CatPhysics::TrashScale,mouth.y-4.f*CatPhysics::TrashScale,mouth.x+16.f*CatPhysics::TrashScale,mouth.y+4.f*CatPhysics::TrashScale},
+                                {point.x,point.y});
+}
+
+void importDroppedFiles(AppState& app, HDROP drop, HWND receiver) {
     UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
     std::vector<std::wstring> files;
-    for (UINT i = 0; i < count && i < 16; ++i) {
+    POINT dropPoint = {};
+    const bool hasPoint = DragQueryPoint(drop, &dropPoint) != FALSE;
+    float clientW = 0.0f, clientH = 0.0f;
+    RECT clientRect = {};
+    GetClientRect(app.hwnd, &clientRect);
+    clientW = (float)(clientRect.right - clientRect.left);
+    clientH = (float)(clientRect.bottom - clientRect.top);
+    const float cx = clientW > 0 ? dropPoint.x * CatPhysics::CanvasWidth / clientW : 0.0f;
+    const float cy = clientH > 0 ? dropPoint.y * CatPhysics::CanvasHeight / clientH : 0.0f;
+    const Pt local = CatRenderer::canvasPointToCatSpace({cx, cy}, app.settings.flipHorizontal, app.settings.rotationDeg);
+    const bool overCan = receiver == app.hwnd && hasPoint &&
+        acceptsReleasedTrashDrop(app, local, nowSeconds());
+    if (receiver == app.hwnd) app.trashDropExpires = 0;
+    for (UINT i = 0; i < count && i < 4096; ++i) {
         UINT len = DragQueryFileW(drop, i, nullptr, 0);
         std::wstring f(len + 1, L'\0');
         DragQueryFileW(drop, i, &f[0], len + 1);
@@ -1915,6 +1987,34 @@ void importDroppedFiles(AppState& app, HDROP drop) {
         files.push_back(f);
     }
     DragFinish(drop);
+    if (overCan && !files.empty()) {
+        PWSTR homeRaw = nullptr;
+        std::filesystem::path home;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Profile, 0, nullptr, &homeRaw)) && homeRaw) {
+            home = homeRaw;
+            CoTaskMemFree(homeRaw);
+        }
+        std::vector<std::wstring> valid;
+        for (const auto& f : files) {
+            if (filetrash::isSafeTrashTarget(std::filesystem::path(f), home)) valid.push_back(f);
+        }
+        app.physics.fileDropHover = false;
+        const unsigned recycled = valid.empty() ? 0 : recycleFiles(app.hwnd, valid);
+        if (recycled) {
+            app.keySound.trashDrop(app.settings.trashSoundVolume);
+            app.physics.recycledCount = recycled;
+            app.physics.paperRelease = local;
+            app.physics.fileDropProgress = 1.f;
+            app.physics.trashFeedbackRemaining = CatPhysics::TrashFeedbackDuration;
+        }
+        if (recycled < count) {
+            const auto detail = std::to_wstring(count - recycled) +
+                pickLang(app.settings.language, L" 项未移入回收站。", L" item(s) could not be recycled.", L" эл. не перемещено в корзину.");
+            showTrayBalloon(app, L"KuroCat", detail.c_str());
+        }
+        app.forceRedraw = true;
+        return;
+    }
     for (const auto& f : files) {
         if (KeyboardSkinLibrary::looksLikeKeyboardFile(f)) {
             importKeyboardSkinFile(app, f);
@@ -2141,7 +2241,7 @@ LRESULT CALLBACK dressingRoomProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
     AppState* app = g_app;
     switch (msg) {
         case WM_DROPFILES:
-            if (app) importDroppedFiles(*app, (HDROP)wParam);
+            if (app) importDroppedFiles(*app, (HDROP)wParam, hwnd);
             else DragFinish((HDROP)wParam);
             return 0;
         case WM_COMMAND:
@@ -3711,6 +3811,8 @@ enum CtrlId : int {
     ID_BTN_IMPORT_KB,
     ID_SCALE_SCROLL,
     ID_SCALE_VAL,
+    ID_CURSOR_SIZE_SCROLL,
+    ID_CURSOR_SIZE_VAL,
     ID_ROT_SCROLL,
     ID_ROT_VAL,
     ID_BTN_ROT_ZERO,
@@ -3734,6 +3836,8 @@ enum CtrlId : int {
     ID_KEY_SOUND_VOLUME_COMBO,
     ID_PURR_MODE_COMBO,
     ID_PURR_VOLUME_COMBO,
+    ID_TRASH_VOLUME_SCROLL,
+    ID_TRASH_VOLUME_VAL,
     ID_CHK_TOPMOST,
     ID_CHK_AUTOHIDE_FS,
     ID_CHK_AUTO_HEADPHONES,
@@ -3904,6 +4008,11 @@ void rebuildCombosAndSync(AppState& app) {
     swprintf_s(rBuf, L"%d\u00B0", rotDeg);
     SetWindowTextW(GetDlgItem(hwnd, ID_ROT_VAL), rBuf);
 
+    int cursorSizePct = app.cursorSkin.sizePct();
+    kuro_slider::setPos(GetDlgItem(hwnd, ID_CURSOR_SIZE_SCROLL), cursorSizePct);
+    swprintf_s(sBuf, L"%d%%", cursorSizePct);
+    SetWindowTextW(GetDlgItem(hwnd, ID_CURSOR_SIZE_VAL), sBuf);
+
     auto setChk = [&](int id, bool v) {
         SendMessageW(GetDlgItem(hwnd, id), BM_SETCHECK, v ? BST_CHECKED : BST_UNCHECKED, 0);
     };
@@ -3943,6 +4052,9 @@ void rebuildCombosAndSync(AppState& app) {
     SendMessageW(GetDlgItem(hwnd, ID_PURR_VOLUME_COMBO), CB_SETCURSEL,
                  (WPARAM)keySoundVolumeIndex(app.settings.purrVolume), 0);
     EnableWindow(GetDlgItem(hwnd, ID_PURR_VOLUME_COMBO), app.settings.purrMode != 0);
+    kuro_slider::setPos(GetDlgItem(hwnd, ID_TRASH_VOLUME_SCROLL), app.settings.trashSoundVolume);
+    SetWindowTextW(GetDlgItem(hwnd, ID_TRASH_VOLUME_VAL),
+                   (std::to_wstring(app.settings.trashSoundVolume)+L"%").c_str());
     SendMessageW(GetDlgItem(hwnd, ID_OBS_COMBO), CB_SETCURSEL, (WPARAM)app.settings.obsCaptureMode, 0);
     SendMessageW(GetDlgItem(hwnd, ID_LANG_COMBO), CB_SETCURSEL, (WPARAM)std::clamp(app.settings.language, 0, 2), 0);
 
@@ -4179,7 +4291,8 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 HWND ctl = (HWND)lParam;
                 int cid = ctl ? GetDlgCtrlID(ctl) : 0;
                 bool isMuted = (cid == settings_ui::ID_HEADER_SUB || cid == settings_ui::ID_SKINS_DIR_PATH
-                             || cid == settings_ui::ID_SCALE_VAL || cid == settings_ui::ID_ROT_VAL);
+                             || cid == settings_ui::ID_SCALE_VAL || cid == settings_ui::ID_ROT_VAL
+                             || cid == settings_ui::ID_CURSOR_SIZE_VAL);
                 SetBkMode(hdc, TRANSPARENT);
                 if (isMuted) {
                     SetTextColor(hdc, app->settingsDark ? RGB(152, 152, 159) : RGB(110, 110, 115));
@@ -4208,7 +4321,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             int cur = kuro_slider::getPos(sb);
             int lo = 0, hi = 100;
             kuro_slider::getRange(sb, lo, hi);
-            int stepSmall = (id == settings_ui::ID_ROT_SCROLL) ? 1 : 2;
+            int stepSmall = (id == settings_ui::ID_ROT_SCROLL || id == settings_ui::ID_CURSOR_SIZE_SCROLL) ? 1 : 2;
             int stepPage = (id == settings_ui::ID_ROT_SCROLL) ? 15 : 10;
             switch (LOWORD(wParam)) {
                 case SB_LINELEFT: cur -= stepSmall; break;
@@ -4237,6 +4350,28 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 wchar_t buf[32] = {};
                 swprintf_s(buf, L"%d\u00B0", cur);
                 SetWindowTextW(GetDlgItem(hwnd, settings_ui::ID_ROT_VAL), buf);
+            } else if (id == settings_ui::ID_TRASH_VOLUME_SCROLL) {
+                app->settings.trashSoundVolume = cur;
+                app->settings.saveToRegistry();
+                SetWindowTextW(GetDlgItem(hwnd, settings_ui::ID_TRASH_VOLUME_VAL),
+                               (std::to_wstring(cur)+L"%").c_str());
+                if (LOWORD(wParam) != SB_THUMBTRACK) app->keySound.trashDrop(cur);
+            } else if (id == settings_ui::ID_CURSOR_SIZE_SCROLL) {
+                app->cursorSkin.setSizePct(cur);
+                wchar_t buf[32] = {};
+                swprintf_s(buf, L"%d%%", cur);
+                SetWindowTextW(GetDlgItem(hwnd, settings_ui::ID_CURSOR_SIZE_VAL), buf);
+                const bool trackingMouse = LOWORD(wParam) == SB_THUMBTRACK && GetCapture() == sb;
+                if (!trackingMouse && app->cursorSkin.enabled() && !app->cursorSkin.changing()) {
+                    if (SetTimer(app->hwnd, TIMER_CURSOR_SKIN, 120, nullptr)) {
+                        if (!app->cursorSkin.startChange(true)) {
+                            KillTimer(app->hwnd, TIMER_CURSOR_SKIN);
+                            MessageBoxW(hwnd, L"无法启动指针大小调整。", L"指针皮肤", MB_OK | MB_ICONERROR);
+                        }
+                    } else {
+                        MessageBoxW(hwnd, L"无法启动指针大小调整。", L"指针皮肤", MB_OK | MB_ICONERROR);
+                    }
+                }
             }
             return 0;
         }
@@ -4479,7 +4614,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     app->settings.saveToRegistry();
                     app->keySound.configure(app->settings.keySoundProfile, app->settings.keySoundVolume);
                     app->keySound.preview();
-                } else if (id == ID_PURR_MODE_COMBO && sel >= 0 && sel <= 2) {
+                } else if (id == ID_PURR_MODE_COMBO && sel >= 0 && sel <= 3) {
                     app->settings.purrMode = sel;
                     app->settings.saveToRegistry();
                     app->keySound.configurePurr(app->settings.purrMode, app->settings.purrVolume);
@@ -4711,7 +4846,7 @@ void showSettingsWindow(AppState& app) {
     float dpiScale = GetDeviceCaps(screen, LOGPIXELSY) / 96.0f;
     ReleaseDC(nullptr, screen);
 
-    const int W = 520, H = 604;
+    const int W = 520, H = 642;
     // WS_CLIPCHILDREN: when the window repaints itself (a tab switch), its erasing and painting leave
     // the controls alone. Without it the whole content was wiped first and drawn again control by
     // control, which showed as the card going blank for a moment.
@@ -4838,6 +4973,12 @@ void showSettingsWindow(AppState& app) {
         kuro_slider::setRange(scaleSb, 45, 250);
         addTabCtrl(0, L"STATIC", L"100%", SS_RIGHT, 354, mid(20), 44, 20, ID_SCALE_VAL);
         addTabCtrl(0, L"BUTTON", tr(L"\u91CD\u7F6E\u4F4D\u7F6E", L"Reset", L"Сбросить"), BS_OWNERDRAW | WS_TABSTOP, 406, y, 78, 24, ID_BTN_RESET_POS);
+        y += dy;
+
+        addTabCtrl(0, L"STATIC", tr(L"\u6307\u9488\u5927\u5C0F", L"Cursor Size", L"Курсор"), SS_LEFT, xL, mid(20), 80, 20, 0);
+        HWND cursorSizeSb = addTabCtrl(0, kuro_slider::kClass, L"", WS_TABSTOP, xC, mid(18), 228, 18, ID_CURSOR_SIZE_SCROLL);
+        kuro_slider::setRange(cursorSizeSb, 50, 200);
+        addTabCtrl(0, L"STATIC", L"100%", SS_RIGHT, 354, mid(20), 44, 20, ID_CURSOR_SIZE_VAL);
     }
 
     // --- Tab 1: Interaction ---
@@ -4910,12 +5051,18 @@ void showSettingsWindow(AppState& app) {
         SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"关闭", L"Off", L"Выкл."));
         SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"摸头与睡觉（默认）", L"Pet & Sleep (Default)", L"Поглаживание и сон"));
         SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"常驻白噪音（生气/眩晕停止）", L"Always White Noise", L"Постоянное (белый шум)"));
+        SendMessageW(purrCb, CB_ADDSTRING, 0, (LPARAM)tr(L"仅摸头时", L"Only While Head Petting", L"Только при поглаживании головы"));
         HWND purrVolCb = addTabCtrl(1, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, 370, y, 114, 160, ID_PURR_VOLUME_COMBO);
         for (int i = 0; i < kKeySoundVolumeSteps; ++i) {
             const std::wstring item = std::wstring(tr(L"音量 ", L"Volume ", L"Громкость ")) +
                                       std::to_wstring(kKeySoundVolumeLevels[i]) + L"%";
             SendMessageW(purrVolCb, CB_ADDSTRING, 0, (LPARAM)item.c_str());
         }
+            y += dy;
+        addTabCtrl(1,L"STATIC",tr(L"垃圾入桶音量",L"Trash Drop Volume",L"Громкость корзины"),SS_LEFT,xL,mid(20),120,20,0);
+        HWND trashVolume = addTabCtrl(1,kuro_slider::kClass,L"",WS_TABSTOP,156,mid(18),260,18,ID_TRASH_VOLUME_SCROLL);
+        kuro_slider::setRange(trashVolume,0,100);
+        addTabCtrl(1,L"STATIC",L"",SS_RIGHT,426,mid(20),58,20,ID_TRASH_VOLUME_VAL);
     }
 
     // --- Tab 2: System ---
@@ -5315,12 +5462,15 @@ void showChangelogWindow(AppState& app) {
         ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
         : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
     std::wstring body = pickLang(lang,
+        L"• 桌面文件回收：拖动文件到小猫附近时会伸出垃圾桶；将文件放入桶口后移入 Windows 回收站，可还原。皮肤文件拖到桶口会按回收处理，拖到其他位置仍保留导入功能。\n\n"
         L"• 紧急修复与致歉：已移除 v1.7.2 中导致贴边卡死和闪退的「拖到屏幕边缘只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n"
         L"• Windows 稳定性与闪退修复：修复 GDI+ 临时离屏位图缓存复用冲突、绘制缓冲在提交桌面窗口前未提前释放以及设置开关窄列下 clamp 越界问题，并新增本地崩溃诊断日志（%LOCALAPPDATA%\\KuroCat\\crash.log）。\n\n"
         L"• 保留 v1.7.2 核心改进：密码框自动闭眼隐私保护、系统 SMTC 耳机识别、重绘设置界面、跨 DPI 显示器拖拽与自定义键盘布局及音频修复。",
+        L"• Desktop file trash: Drag files near the cat to reveal a small trash can. Dropping into its opening moves them to the Windows Recycle Bin, where they can be restored. Skin files dropped into the can are trashed; skin drops elsewhere still import as before.\n\n"
         L"• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked past a screen edge in v1.7.2 is automatically returned inside the screen on launch.\n\n"
         L"• Windows Stability & Crash Fixes: Fixed a GDI+ scratch bitmap cache reuse conflict, scoped offscreen bitmap teardown before UpdateLayeredWindow, fixed switch layout clamp bounds, and added a local crash log (%LOCALAPPDATA%\\KuroCat\\crash.log).\n\n"
         L"• Kept from v1.7.2: Password-field eye closure, SMTC headphone detection, restyled settings UI, multi-DPI dragging, custom keyboard layout & audio fixes.",
+        L"• Корзина для файлов: при перетаскивании файлов к котику появляется небольшая корзина. Если отпустить файл над её отверстием, он попадёт в корзину Windows, откуда его можно восстановить. Файлы скинов, брошенные в корзину, удаляются туда; при сбросе в другое место сохраняется импорт скина.\n\n"
         L"• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция за краем экрана автоматически возвращается внутрь экрана.\n\n"
         L"• Исправления стабильности Windows: устранён конфликт переиспользования временных битмапов GDI+, освобождение буфера перед UpdateLayeredWindow и переполнение clamp в настройках, а также добавлен локальный журнал сбоев (%LOCALAPPDATA%\\KuroCat\\crash.log).\n\n"
         L"• Сохранено из v1.7.2: закрытие глаз на паролях, наушники через SMTC, обновлённые настройки, перетаскивание между мониторами с разным DPI и исправления звука."
@@ -5511,6 +5661,20 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(coatMenu, MF_STRING, CMD_IMPORT_SKIN, tr(L"\u5BFC\u5165\u76AE\u80A4 / \u6362\u88C5\u95F4\u2026", L"Import Skin / Wardrobe...", L"Импорт скина / гардероб..."));
     AppendMenuW(coatMenu, MF_STRING, CMD_OPEN_WORKSHOP, tr(L"\u6253\u5F00\u76AE\u80A4\u5DE5\u574A\u2026", L"Open Skin Workshop...", L"Открыть мастерскую скинов..."));
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)coatMenu, tr(L"\u732B\u54AA\u76AE\u80A4 \U0001F431", L"Cat Skin \U0001F431", L"Скин кота \U0001F431"));
+
+    app.cursorSkin.refresh();
+    HMENU cursorMenu = CreatePopupMenu();
+    if (cursorMenu) {
+        const bool changing = app.cursorSkin.changing();
+        AppendMenuW(cursorMenu, MF_STRING | (changing ? MF_GRAYED : 0) |
+            (app.cursorSkin.enabled() ? MF_CHECKED : 0) |
+            (app.cursorSkin.enabled() && app.cursorSkin.installed() ? MF_GRAYED : 0),
+            CMD_CURSOR_SKIN_BLACK, L"使用小黑猫指针（悬停笑脸）");
+        AppendMenuW(cursorMenu, MF_STRING | (changing ? MF_GRAYED : 0) |
+            (!app.cursorSkin.hasActiveRoles() ? MF_CHECKED | MF_GRAYED : 0),
+            CMD_CURSOR_SKIN_RESTORE, L"恢复原来的指针");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(cursorMenu), L"指针皮肤");
+    }
 
     // Skin Workshop (Create custom skins) right on the top-level menu
     AppendMenuW(menu, MF_STRING, CMD_OPEN_WORKSHOP,
@@ -5815,6 +5979,16 @@ void showContextMenu(AppState& app, POINT screenPt) {
                 quitApp(app);
             }
             break;
+        case CMD_CURSOR_SKIN_BLACK:
+        case CMD_CURSOR_SKIN_RESTORE:
+            if (!app.cursorSkin.changing()) {
+                if (SetTimer(app.hwnd, TIMER_CURSOR_SKIN, 120, nullptr)) {
+                    if (app.cursorSkin.startChange(cmd == CMD_CURSOR_SKIN_BLACK)) break;
+                    KillTimer(app.hwnd, TIMER_CURSOR_SKIN);
+                }
+                MessageBoxW(app.menuOwnerHwnd, L"无法准备指针文件或启动切换。", L"指针皮肤", MB_OK | MB_ICONERROR);
+            }
+            break;
         case CMD_OPEN_SETTINGS:
             showSettingsWindow(app);
             break;
@@ -6049,7 +6223,48 @@ void tickAndRender(AppState& app) {
                      curSkin.renderStyle == SkinRenderStyle::Douni,
                      isClassicBuiltIn,
                      curSkin.renderStyle == SkinRenderStyle::Beagle);
+    POINT dragCursor = {};
+    GetCursorPos(&dragCursor);
+    RECT dragReach = {wr.left - 72, wr.top - 72, wr.right + 72, wr.bottom + 72};
+    const bool leftButtonDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (!leftButtonDown) {
+        app.fileDropPointerTracking = false;
+        app.fileDropFromExplorer = false;
+    } else if (!app.fileDropPointerTracking) {
+        app.fileDropPointerTracking = true;
+        app.fileDropStartCursor = dragCursor;
+        app.fileDropFromExplorer = isExplorerFileListWindow(WindowFromPoint(dragCursor));
+    }
+    const int dragThresholdX = std::max(1, GetSystemMetrics(SM_CXDRAG));
+    const int dragThresholdY = std::max(1, GetSystemMetrics(SM_CYDRAG));
+    const bool exceededDragThreshold = std::abs(dragCursor.x - app.fileDropStartCursor.x) >= dragThresholdX
+        || std::abs(dragCursor.y - app.fileDropStartCursor.y) >= dragThresholdY;
+    const bool recentHeldDrag = leftButtonDown && app.fileDropFromExplorer && exceededDragThreshold;
+    const bool nearCat = PtInRect(&dragReach, dragCursor) != FALSE;
+    if (recentHeldDrag && nearCat && !app.isDragging && app.physics.trashFeedbackRemaining <= 0.f) {
+        const Pt point = CatRenderer::canvasPointToCatSpace({
+            (dragCursor.x - wr.left) * CatPhysics::CanvasWidth / w,
+            (dragCursor.y - wr.top) * CatPhysics::CanvasHeight / h}, app.settings.flipHorizontal, app.settings.rotationDeg);
+        app.physics.followTrash(point, dt);
+        app.physics.fileDropProgress = std::min(1.f, app.physics.fileDropProgress + dt * 5.5f);
+        app.physics.fileDropHover = isOverTrash(app, point);
+        app.trashDropExpires = app.physics.fileDropHover ? nowSeconds() + 0.5 : 0;
+        app.trashDropOpening = app.physics.trashOpening();
+        app.forceRedraw = true;
+    } else if (!leftButtonDown && app.trashDropExpires > nowSeconds()) {
+        // WM_DROPFILES can arrive after the mouse-up refresh.
+        app.physics.fileDropHover = false;
+        app.forceRedraw = true;
+    } else if (app.physics.trashFeedbackRemaining > 0.f) {
+        app.physics.trashFeedbackRemaining = std::max(0.f, app.physics.trashFeedbackRemaining - dt);
+        app.forceRedraw = true;
+    } else if (app.physics.fileDropProgress > 0.f) {
+        app.physics.fileDropProgress = std::max(0.f, app.physics.fileDropProgress - dt * 5.5f);
+        app.physics.fileDropHover = false;
+        app.forceRedraw = true;
+    }
     app.keySound.updatePurrMood(std::max(app.physics.petHeadIntensity, app.physics.petBodyIntensity),
+                                app.physics.petHeadIntensity,
                                 app.physics.sleepiness,
                                 app.physics.lieIntensity.value,
                                 app.physics.angerIntensity.value,
@@ -6109,7 +6324,7 @@ void tickAndRender(AppState& app) {
                 bool holdClickable = app.rButtonDown || app.pendingMenuAfterAlt;
                 bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld)
                                   || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None));
-                setClickThrough(app.hwnd, clickThrough);
+                setClickThrough(app.hwnd, clickThrough && !app.physics.fileDropHover && app.trashDropExpires <= nowSeconds());
             }
         } else {
             app.hasLastHover = false;
@@ -6228,10 +6443,24 @@ void tickAndRender(AppState& app) {
     }
 }
 
+static bool isExplorerFileListWindow(HWND source) {
+    bool fileListControl = false;
+    bool shellWindow = false;
+    for (HWND hwnd = source; hwnd; hwnd = GetParent(hwnd)) {
+        wchar_t className[128] = {};
+        GetClassNameW(hwnd, className, (int)(sizeof(className) / sizeof(className[0])));
+        const std::wstring name(className);
+        if (name == L"SysListView32" || name == L"DirectUIHWND") fileListControl = true;
+        if (name == L"Progman" || name == L"WorkerW" || name == L"CabinetWClass") shellWindow = true;
+    }
+    return fileListControl && shellWindow;
+}
+
 double desiredFrameInterval(const AppState& app, double now) {
     if (!app.isVisible || app.hiddenByFullscreen) return 0.25; // 4 Hz when hidden
     bool active = app.physics.gamepad.keys != 0 || !app.input.activeKeys.empty() ||
                   app.input.leftMouseDown || app.input.rightMouseDown || app.input.otherMouseDown ||
+                  (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
                   app.demoActive || app.isDragging || app.activeResizeCorner >= 0 ||
                   app.isRotating || app.pendingMenuAfterAlt ||
                   (now - app.input.lastKeyActivityTime < 1.5) ||
@@ -6289,6 +6518,25 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 KillTimer(hwnd, TIMER_CHANGELOG);
                 app->changelogPending = false;
                 showChangelogWindow(*app);
+            } else if (wParam == TIMER_CURSOR_SKIN && app && hwnd == app->hwnd) {
+                DWORD exitCode = 0;
+                if (app->cursorSkin.finishChange(exitCode)) {
+                    app->showPressedCursor = false;
+                    if (exitCode == 0 && app->cursorSkin.enabled()) loadInteractionCursors(*app);
+                    if (exitCode == 0 && app->cursorSkin.sizeApplyPending()) {
+                        if (app->cursorSkin.startChange(true)) return 0;
+                        exitCode = ERROR_GEN_FAILURE;
+                    }
+                    KillTimer(hwnd, TIMER_CURSOR_SKIN);
+                    POINT pointer = {};
+                    if (GetCursorPos(&pointer) && WindowFromPoint(pointer) == hwnd) setOverlayCursor(*app);
+                    if (exitCode != 0) MessageBoxW(app->menuOwnerHwnd, L"指针切换失败，请查看本地应用数据目录中的 Setup.log。", L"指针皮肤", MB_OK | MB_ICONERROR);
+                }
+            } else if (wParam == TIMER_PET_CURSOR && app && hwnd == app->hwnd) {
+                KillTimer(hwnd, TIMER_PET_CURSOR);
+                app->showPressedCursor = false;
+                POINT pointer = {};
+                if (GetCursorPos(&pointer) && WindowFromPoint(pointer) == hwnd) setOverlayCursor(*app);
             }
             return 0;
 
@@ -6362,7 +6610,23 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (app) quitApp(*app);
             return 0;
 
+        case WM_SETTINGCHANGE:
+            if (app && hwnd == app->hwnd && wParam == SPI_SETCURSORS) {
+                app->cursorSkin.refresh();
+                if (app->cursorSkin.enabled()) {
+                    loadInteractionCursors(*app);
+                    POINT pointer = {};
+                    if (GetCursorPos(&pointer) && WindowFromPoint(pointer) == hwnd) setOverlayCursor(*app);
+                }
+            }
+            break;
+
         case WM_SETCURSOR:
+            if (app && hwnd == app->hwnd && app->cursorSkin.enabled() &&
+                !app->settings.isEditMode && LOWORD(lParam) == HTCLIENT) {
+                setOverlayCursor(*app);
+                return TRUE;
+            }
             if (LOWORD(lParam) == HTCLIENT) {
                 if (app && hwnd == app->hwnd && app->settings.isEditMode) {
                     RECT wr = {};
@@ -6413,6 +6677,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_LBUTTONDOWN: {
+            if (app && hwnd == app->hwnd && app->cursorSkin.enabled() && app->petPressedCursor &&
+                SetTimer(hwnd, TIMER_PET_CURSOR, 330, nullptr)) {
+                app->showPressedCursor = true;
+                SetCursor(app->petPressedCursor);
+            }
             bool altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
             if (app && hwnd == app->hwnd && (app->settings.isEditMode || app->settings.obsCaptureMode == 2 || !app->settings.fullClickThrough || altHeld)) {
                 RECT wr = {};
@@ -6463,6 +6732,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
 
         case WM_MOUSEMOVE:
+            if (app && hwnd == app->hwnd && app->cursorSkin.enabled() && !app->showPressedCursor) setOverlayCursor(*app);
             if (app && app->isRotating) {
                 RECT wr = {};
                 wr = catCanvasRect(hwnd);
@@ -6806,7 +7076,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_DROPFILES:
             // A .kurocat dropped onto the cat is imported and worn right away.
-            if (app) importDroppedFiles(*app, (HDROP)wParam);
+            if (app) importDroppedFiles(*app, (HDROP)wParam, hwnd);
             else DragFinish((HDROP)wParam);
             return 0;
 
@@ -6824,6 +7094,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (app && app->isRecreatingHwnd) return 0;
             if (hwnd == (app ? app->hwnd : nullptr)) {
                 KillTimer(hwnd, TIMER_RENDER);
+                KillTimer(hwnd, TIMER_CURSOR_SKIN);
+                KillTimer(hwnd, TIMER_PET_CURSOR);
                 if (app) {
                     if (app->sessionNotifyRegistered) {
                         WTSUnRegisterSessionNotification(hwnd);
@@ -6835,6 +7107,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                     // Delete tray icon while menuOwnerHwnd (nid.hWnd) is still a valid window!
                     Shell_NotifyIconW(NIM_DELETE, &app->nid);
+                    if (app->petHoverCursor) { DestroyCursor(app->petHoverCursor); app->petHoverCursor = nullptr; }
+                    if (app->petPressedCursor) { DestroyCursor(app->petPressedCursor); app->petPressedCursor = nullptr; }
+                    app->cursorSkin.close();
                     app->nid.hWnd = nullptr;
                     if (app->trayIcon) { DestroyIcon(app->trayIcon); app->trayIcon = nullptr; }
                     if (app->menuOwnerHwnd) {
@@ -7061,7 +7336,7 @@ static LONG WINAPI kuroCrashFilter(EXCEPTION_POINTERS* ep) {
             char line[384] = {};
             int len = std::snprintf(
                 line, sizeof(line),
-                "%04u-%02u-%02u %02u:%02u:%02u.%03u v1.7.3 code=0x%08lX addr=0x%016llX mod=%s rva=0x%llX\r\n",
+                "%04u-%02u-%02u %02u:%02u:%02u.%03u v1.7.13 code=0x%08lX addr=0x%016llX mod=%s rva=0x%llX\r\n",
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
                 static_cast<unsigned long>(code), static_cast<unsigned long long>(addrVal),
                 modUtf8, static_cast<unsigned long long>(rva));
@@ -7125,6 +7400,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     AppState app;
     g_app = &app;
     app.settings.loadFromRegistry();
+    app.cursorSkin.refresh();
+    if (app.cursorSkin.enabled()) loadInteractionCursors(app);
     app.keySound.configure(app.settings.keySoundProfile, app.settings.keySoundVolume);
     app.keySound.configurePurr(app.settings.purrMode, app.settings.purrVolume);
     SkinLibrary::customDir() = utf8ToWide(app.settings.customSkinsDir);
@@ -7182,6 +7459,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         if (!app.passwordFocus.isPassword()) app.keySound.keyUp(isWideKeySound(k));
     };
     app.input.onMouseClick = [&](int btn, bool down) {
+        if (btn == 0 && down) {
+            app.trashDropExpires = 0;
+            POINT origin{};
+            if (GetCursorPos(&origin)) {
+                app.fileDropPointerTracking = true;
+                app.fileDropStartCursor = origin;
+                app.fileDropFromExplorer = isExplorerFileListWindow(WindowFromPoint(origin));
+            }
+        }
         if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {
             RECT frame = catCanvasRect(app.hwnd);
             POINT cursor = {};
@@ -7210,7 +7496,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     wc.lpfnWndProc = wndProc;
     wc.hInstance = hInst;
     wc.lpszClassName = OVERLAY_CLASS;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hCursor = nullptr;
     RegisterClassExW(&wc);
 
     // Dedicated hidden tray/menu owner window (NO WS_EX_NOACTIVATE / WS_EX_TRANSPARENT)

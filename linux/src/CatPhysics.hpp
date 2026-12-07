@@ -49,7 +49,7 @@ struct CatSettings {
     bool keyboardMarquee = true;
     int keySoundProfile = 0; // keysound::Profile: 0 = off, 1 = linear, 2 = tactile, 3 = clicky, 4 = mahjong
     int keySoundVolume = 60; // 0..100
-    int purrMode = 1;        // keysound::PurrMode: 0 = off, 1 = pet/sleep (default), 2 = always
+    int purrMode = 1;        // keysound::PurrMode: 0 = off, 1 = pet/sleep, 2 = ambient, 3 = head pet only
     int purrVolume = 55;     // 0..100
     bool skinSwapAnimation = true;
     bool levelKeyboard = true;
@@ -122,7 +122,7 @@ struct CatSettings {
                 else if (k == "keyboardMarquee") keyboardMarquee = (std::stoi(v) != 0);
                 else if (k == "keySoundProfile") keySoundProfile = std::clamp(std::stoi(v), 0, 4);
                 else if (k == "keySoundVolume") keySoundVolume = std::clamp(std::stoi(v), 0, 100);
-                else if (k == "purrMode") purrMode = std::clamp(std::stoi(v), 0, 2);
+                else if (k == "purrMode") purrMode = std::clamp(std::stoi(v), 0, 3);
                 else if (k == "purrVolume") purrVolume = std::clamp(std::stoi(v), 0, 100);
                 else if (k == "skinSwapAnimation") skinSwapAnimation = (std::stoi(v) != 0);
                 else if (k == "levelKeyboard") levelKeyboard = (std::stoi(v) != 0);
@@ -377,6 +377,12 @@ public:
     Spring1D mousePressLeft{0.0f};
     Spring1D mousePressRight{0.0f};
     Spring1D mousePressMiddle{0.0f};
+
+    // Recoverable file-drop interaction. Cursor X and progress are canvas-space values.
+    float fileDropX = 180.0f;
+    float fileDropProgress = 0.0f;
+    bool fileDropActive = false;
+    bool fileDropHover = false;
 
     static constexpr float StylusBarrelGripDistance = 18.15f;
     static constexpr float StylusBaseAngle = -2.45f;

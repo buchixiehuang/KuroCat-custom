@@ -1,0 +1,13 @@
+#include "src/CursorResources.h"
+
+SWC_CURSOR_SCRIPT           RCDATA "Cursors/FatCat-Cursor.ps1"
+SWC_CURSOR_NORMAL           RCDATA "Cursors/FatCat-Normal.cur"
+SWC_CURSOR_TEXT             RCDATA "Cursors/FatCat-Text.cur"
+SWC_CURSOR_BUSY_ANIMATED    RCDATA "Cursors/FatCat-Busy.ani"
+SWC_CURSOR_BUSY             RCDATA "Cursors/FatCat-Busy.cur"
+SWC_CURSOR_HOVER            RCDATA "Cursors/FatCat-Cat-Hover.cur"
+SWC_CURSOR_PRESSED_ANIMATED  RCDATA "Cursors/FatCat-Pressed.ani"
+SWC_CURSOR_PRESSED           RCDATA "Cursors/FatCat-Pressed.cur"
+
+SWC_NATIVE_HOVER CURSOR "Cursors/FatCat-Cat-Hover.cur"
+SWC_NATIVE_PRESSED CURSOR "Cursors/FatCat-Pressed.cur"

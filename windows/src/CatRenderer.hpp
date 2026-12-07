@@ -417,6 +417,157 @@ public:
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 
+    static Gdiplus::Color irisColor(const SkinSpec& skin, EyeColorTheme theme, bool left, bool overrideIris) {
+        const SkinColor& side = left ? skin.palette.irisLeft : skin.palette.irisRight;
+        const SkinColor& iris = side.set ? side : skin.palette.iris;
+        return iris.set && !overrideIris ? col(iris) : eyePrimary(theme);
+    }
+
+    static void drawFileTrashCan(Gdiplus::Graphics& g, const CatPhysics& physics, Gdiplus::Color iris) {
+        using namespace Gdiplus;
+        const float t = std::clamp(physics.fileDropProgress, 0.0f, 1.0f);
+        if (t <= 0.005f) return;
+        const Pt mouth = physics.trashOpening();
+        GraphicsState state = g.Save();
+        g.TranslateTransform(mouth.x, mouth.y);
+        GraphicsState binState = g.Save();
+        g.ScaleTransform(CatPhysics::TrashScale, CatPhysics::TrashScale);
+        const BYTE alpha = static_cast<BYTE>(255 * t);
+        // On a layered window, even a valid drop cannot land on a zero-alpha pixel.
+        SolidBrush hitSurface(Color(1, 40, 42, 42));
+        g.FillRectangle(&hitSurface, -34.f, -22.f, 68.f, 44.f);
+        Pen edge(Color(alpha, 58, 62, 64), 1.4f);
+        GraphicsPath bucket;
+        bucket.AddLine(-15.f, 0.f, -12.f, 31.f);
+        bucket.AddBezier(-12.f, 31.f, -10.f, 35.f, 10.f, 35.f, 12.f, 31.f);
+        bucket.AddLine(12.f, 31.f, 15.f, 0.f);
+        bucket.CloseFigure();
+        SolidBrush silver(Color(alpha, 202, 210, 215));
+        g.FillPath(&silver, &bucket);
+        GraphicsState highlightState = g.Save();
+        g.SetClip(&bucket);
+        SolidBrush highlight(Color(alpha, 231, 236, 238));
+        g.FillRectangle(&highlight, -13.f, 0.f, 9.f, 35.f);
+        g.Restore(highlightState);
+        if (whiteOutlineEnabled()) {
+            Pen rim(Color(alpha, 255, 255, 255), 3.7f);
+            setRound(rim);
+            g.DrawPath(&rim, &bucket);
+        }
+        edge.SetWidth(1.6f);
+        setRound(edge);
+        g.DrawPath(&edge, &bucket);
+        Pen rib(Color(alpha, 153, 164, 171), 1.25f);
+        for (float x : {-10.f, 9.f}) g.DrawLine(&rib, x, 5.f, x * .82f, 29.f);
+        Pen lidEdge(Color(alpha, 58, 63, 67), 1.3f);
+        SolidBrush lid(Color(alpha, 217, 223, 225));
+        SolidBrush knob(Color(alpha, 212, 232, 91));
+        GraphicsState lidState = g.Save();
+        const float side = physics.trashRight ? -1.f : 1.f;
+        g.TranslateTransform(side * 12.f, -4.f);
+        g.RotateTransform(side * 28.f);
+        const RectF lidRect(side > 0 ? -31.f : 0.f, -6.f, 31.f, 6.f);
+        g.FillEllipse(&lid, lidRect);
+        if (whiteOutlineEnabled()) {
+            Pen rim(Color(alpha, 255, 255, 255), 3.6f);
+            g.DrawEllipse(&rim, lidRect);
+        }
+        g.DrawEllipse(&lidEdge, lidRect);
+        g.FillEllipse(&knob, -side * 16.f - 2.5f, -8.f, 5.f, 3.f);
+        g.Restore(lidState);
+        SolidBrush mark(Color(alpha, 103, 116, 119));
+        // Three chasing arrows around a triangular centre stay readable at pet scale.
+        for (int i = 0; i < 3; ++i) {
+            GraphicsState symbol = g.Save();
+            g.TranslateTransform(0.f, 18.f);
+            g.RotateTransform(120.f * i);
+            PointF arrow[] = {{-5,0},{-2,-5},{1,-5},{2,-6},{3,-2},{-1,-2},{0,-3},{-2,-3},{-4,1}};
+            g.FillPolygon(&mark, arrow, 9);
+            g.Restore(symbol);
+        }
+        SolidBrush inside(Color(alpha, 47, 51, 52));
+        g.FillEllipse(&inside, -16.f, -4.f, 32.f, 8.f);
+        g.DrawEllipse(&edge, -16.f, -4.f, 32.f, 8.f);
+        const float elapsed = CatPhysics::TrashFeedbackDuration - physics.trashFeedbackRemaining;
+        const bool success = physics.trashFeedbackRemaining > 0 && elapsed >= CatPhysics::PaperFlightDuration;
+        if (physics.fileDropHover || success) {
+            const float phase = success ? (elapsed - CatPhysics::PaperFlightDuration) /
+                (CatPhysics::TrashFeedbackDuration - CatPhysics::PaperFlightDuration) : 0.f;
+            const float strength = success ? std::min(1.f, phase * 14.f) * (1.f - phase) : 0.14f;
+            auto tint = [&](float opacity) {
+                return Color(static_cast<BYTE>(opacity * strength), iris.GetR(), iris.GetG(), iris.GetB());
+            };
+            const float spread = success ? std::min(1.f, phase * 3.f) : 0.f;
+            GraphicsPath plume;
+            const float radius = 19.f + 15.f * spread;
+            plume.AddEllipse(-radius, -radius * .6f, 2.f * radius, 1.2f * radius);
+            PathGradientBrush light(&plume);
+            light.SetCenterPoint(PointF(0.f, 0.f));
+            light.SetCenterColor(tint(185));
+            Color transparent = tint(0);
+            INT colors = 1;
+            light.SetSurroundColors(&transparent, &colors);
+            g.FillPath(&light, &plume);
+            SolidBrush interior(tint(235));
+            g.FillEllipse(&interior, -15.5f, -3.6f, 31.f, 7.2f);
+        }
+        g.Restore(binState);
+        if (physics.trashFeedbackRemaining > 0 && elapsed < CatPhysics::PaperFlightDuration) {
+            const float u = std::clamp(elapsed / CatPhysics::PaperFlightDuration, 0.f, 1.f);
+            const float left = 1.f - u;
+            g.TranslateTransform((physics.paperRelease.x - mouth.x) * left,
+                                 (physics.paperRelease.y - mouth.y) * left - 52.f * u * left);
+            g.ScaleTransform(std::max(.01f,left), std::max(.01f,left));
+            g.RotateTransform(-18.f + 32.f*u);
+            SolidBrush paper(Color(255, 252, 252, 245));
+            g.FillRectangle(&paper,-5.f,-7.f,10.f,14.f);
+            g.DrawRectangle(&edge,-5.f,-7.f,10.f,14.f);
+            g.DrawLine(&edge,-3.f,-2.f,2.f,-2.f);
+        }
+        g.Restore(state);
+    }
+
+    static void drawTrashCaption(Gdiplus::Graphics& g, const CatPhysics& physics,
+                                 Gdiplus::PointF anchor, Gdiplus::Color iris) {
+        using namespace Gdiplus;
+        const bool hint = physics.fileDropHover;
+        const float remaining = physics.trashFeedbackRemaining;
+        if (!hint && (remaining <= 0 || remaining > CatPhysics::TrashFeedbackDuration - CatPhysics::PaperFlightDuration)) return;
+        const std::wstring label = hint ? L"松手丢进回收站" : L"♻ +" + std::to_wstring(physics.recycledCount);
+        const float age = CatPhysics::TrashFeedbackDuration - remaining - CatPhysics::PaperFlightDuration;
+        const float rise = std::clamp(age / (CatPhysics::TrashFeedbackDuration - CatPhysics::PaperFlightDuration), 0.f, 1.f);
+        const float fadeIn = smoothstep(0.f, .18f, age);
+        const float fadeOut = smoothstep(0.f, .28f, remaining);
+        const BYTE alpha = hint ? 255 : static_cast<BYTE>(255 * fadeIn * fadeOut);
+        const float width = hint ? 108.f : 110.f;
+        const float height = hint ? 21.f : 35.f;
+        float x = std::clamp(anchor.X - width / 2, 3.f, CatPhysics::CanvasWidth - width - 3.f);
+        float y = std::clamp(anchor.Y - (22.f + 24.f * CatPhysics::TrashScale) -
+                             (hint ? 0.f : 16.f * rise), 3.f, CatPhysics::CanvasHeight - height - 3.f);
+        RectF box(x, y, width, height);
+        StringFormat fmt;
+        fmt.SetAlignment(StringAlignmentCenter);
+        fmt.SetLineAlignment(StringAlignmentCenter);
+        if (hint) {
+            GraphicsPath pill;
+            addRoundedRect(pill, x, y, width, height, 9.f);
+            SolidBrush background(Color(239, 31, 38, 36));
+            g.FillPath(&background, &pill);
+            Font font(L"Microsoft YaHei UI",12.f,FontStyleBold,UnitPixel);
+            SolidBrush letters(Color(255,224,248,103));
+            g.DrawString(label.c_str(),-1,&font,box,&fmt,&letters);
+        } else {
+            FontFamily family(L"Microsoft YaHei UI");
+            GraphicsPath text;
+            text.AddString(label.c_str(),-1,&family,FontStyleBold,25.f,box,&fmt);
+            Pen outline(Color(alpha,18,19,20),2.4f);
+            setRound(outline);
+            SolidBrush letters(Color(alpha,iris.GetR(),iris.GetG(),iris.GetB()));
+            g.DrawPath(&outline,&text);
+            g.FillPath(&letters,&text);
+        }
+    }
+
     static void draw(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings, const SkinSpec& skin, const KeyboardSkinSpec& kbSkin) {
         using namespace Gdiplus;
         whiteOutlineEnabled() = settings.whiteOutline;
@@ -450,6 +601,16 @@ public:
             g.ScaleTransform(-1.0f, 1.0f);
         }
 
+        const Pt opening = physics.trashOpening();
+        PointF captionAnchor(opening.x, opening.y);
+        if (physics.fileDropProgress > 0.f) {
+            Matrix pose;
+            g.GetTransform(&pose);
+            pose.TransformPoints(&captionAnchor);
+            baseMatrix.Invert();
+            baseMatrix.TransformPoints(&captionAnchor);
+            drawFileTrashCan(g, physics, irisColor(skin, settings.eyeTheme, !physics.trashRight, settings.overrideSkinIris));
+        }
         float scruff = std::clamp(physics.scruffDrag.value, 0.0f, 1.0f);
         float lie = std::clamp(physics.lieIntensity.value, 0.0f, 1.0f);
         float dizzy = std::clamp(physics.dizzyIntensity.value, 0.0f, 1.0f);
@@ -460,6 +621,7 @@ public:
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
             g.Restore(flipState);
+            drawTrashCaption(g, physics, captionAnchor, irisColor(skin, settings.eyeTheme, !physics.trashRight, settings.overrideSkinIris));
             if (settings.isEditMode) {
                 drawEditOverlay(g, settings.scale, settings.rotationDeg, settings.flipHorizontal);
             }
@@ -472,6 +634,7 @@ public:
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
             g.Restore(flipState);
+            drawTrashCaption(g, physics, captionAnchor, irisColor(skin, settings.eyeTheme, !physics.trashRight, settings.overrideSkinIris));
             if (settings.isEditMode) {
                 drawEditOverlay(g, settings.scale, settings.rotationDeg, settings.flipHorizontal);
             }
@@ -488,6 +651,7 @@ public:
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
             g.Restore(flipState);
+            drawTrashCaption(g, physics, captionAnchor, irisColor(skin, settings.eyeTheme, !physics.trashRight, settings.overrideSkinIris));
             if (settings.isEditMode) {
                 drawEditOverlay(g, settings.scale, settings.rotationDeg, settings.flipHorizontal);
             }
@@ -517,6 +681,7 @@ public:
 
         g.Restore(flipState);
 
+        drawTrashCaption(g, physics, captionAnchor, irisColor(skin, settings.eyeTheme, !physics.trashRight, settings.overrideSkinIris));
         if (settings.isEditMode) {
             drawEditOverlay(g, settings.scale, settings.rotationDeg, settings.flipHorizontal);
         }
@@ -618,7 +783,7 @@ public:
 
             drawFrontPaws(g, seatX, seatY, breath, physics, skin);
 
-            if (physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25f && dizzy <= 0.35f && lie <= 0.45f) {
+            if (physics.fileDropProgress == 0.f && physics.isTabletActive && physics.leftPawOnMouse && scruff <= 0.25f && dizzy <= 0.35f && lie <= 0.45f) {
                 drawHeldStylus(g, physics, settings.keyboardTheme, settings.eyeTheme);
             }
         }
@@ -3355,10 +3520,8 @@ private:
                           float scruffStartle = 0.0f, float scruffWide = 0.0f, bool overrideSkinIris = false) {
         using namespace Gdiplus;
         float sign = isLeft ? -1.0f : 1.0f;
-        const SkinColor& sideIris = isLeft ? skin.palette.irisLeft : skin.palette.irisRight;
-        const SkinColor& activeIris = sideIris.set ? sideIris : skin.palette.iris;
-        bool customIris = !overrideSkinIris && activeIris.set; // custom skin iris unless user explicitly switched eye color
-        Color eyeCol = customIris ? col(activeIris) : eyePrimary(eyeTheme);
+        Color eyeCol = irisColor(skin, eyeTheme, isLeft, overrideSkinIris);
+        const bool customIris = !overrideSkinIris && ((isLeft ? skin.palette.irisLeft : skin.palette.irisRight).set || skin.palette.iris.set);
         const SkinColor& sidePupil = isLeft ? skin.palette.pupilLeft : skin.palette.pupilRight;
         const SkinColor& activePupil = sidePupil.set ? sidePupil : skin.palette.pupil;
         Pt proj = projectHead3D(sign * 17.2f, -2.0f, 27.5f, yawRad, pitchRad);
@@ -3965,6 +4128,11 @@ private:
             rPos = {right.x,right.y};
         }
 
+        if (physics.fileDropProgress > 0.f) {
+            const Pt grip = physics.trashGrip();
+            Pt& paw = physics.trashRight ? rPos : lPos;
+            paw = lerpPt(paw, grip, physics.fileDropProgress);
+        }
         float lDist = std::hypot(lPos.x - CatPhysics::LeftPawRest.x, lPos.y - CatPhysics::LeftPawRest.y);
         float rDist = std::hypot(rPos.x - CatPhysics::RightPawRest.x, rPos.y - CatPhysics::RightPawRest.y);
 
@@ -4001,7 +4169,7 @@ private:
         float idleBotY = std::max(std::max(leftIdleTop.y, rightIdleTop.y) + 14.0f, (seatY + 12.0f + (armLen - 1.0f) * 16.0f) + lieS * 12.0f);
         float elbowFlare = (armLen - 1.0f) * 18.0f;
 
-        if (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping)) {
+        if ((physics.fileDropProgress <= 0.f || physics.trashRight) && (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping))) {
             if (lieS < 0.78f) {
                 auto drawLeftIdle = [&](Gdiplus::Graphics& lg) {
                     drawIdleFrontLeg(lg, leftIdleTop, { seatX - idleBotX, idleBotY }, true, skin, outlineOnly);
@@ -4015,7 +4183,7 @@ private:
             drawLimb(g, leftShoulder, mid, lPos, limbStartW, limbEndW, false, 0.78f, skin, true, outlineOnly);
         }
 
-        if (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping)) {
+        if ((physics.fileDropProgress <= 0.f || !physics.trashRight) && (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping))) {
             if (lieS < 0.78f) {
                 auto drawRightIdle = [&](Gdiplus::Graphics& lg) {
                     drawIdleFrontLeg(lg, rightIdleTop, { seatX + idleBotX, idleBotY }, false, skin, outlineOnly);
@@ -5031,7 +5199,12 @@ private:
         Pt lTypTip = leftPose >= 0.0f ? lerpPt(lIdleTip, lHighTip, lTypT) : lerpPt(lIdleTip, lSlamTip, lTypT);
         Pt lSh = mouseBlend > 0.01f ? lerpPt(lTypSh, lMouseSh, mouseBlend) : lTypSh;
         Pt lTip = mouseBlend > 0.01f ? lerpPt(lTypTip, lMouseTip, mouseBlend) : lTypTip;
-        drawBeagleV2Paw(lSh, lTip);
+        auto trashPaw = [&](Pt rest, bool right) {
+            if (physics.fileDropProgress <= 0.f || physics.trashRight != right) return rest;
+            const Pt grip = physics.trashGrip();
+            return lerpPt(rest, {(grip.x-deskTx)/deskV2Scale, (grip.y-deskTy)/deskV2Scale}, physics.fileDropProgress);
+        };
+        drawBeagleV2Paw(lSh, trashPaw(lTip, false));
 
         if (isTablet && mouseBlend > 0.18f) {
             float penAlpha = smoothstep(0.18f, 0.42f, mouseBlend);
@@ -5061,7 +5234,7 @@ private:
         float rTypT = std::clamp(std::fabs(rightPose), 0.0f, 1.05f);
         Pt rSh = rightPose >= 0.0f ? lerpPt(rIdleSh, rHighSh, rTypT) : lerpPt(rIdleSh, rSlamSh, rTypT);
         Pt rTip = rightPose >= 0.0f ? lerpPt(rIdleTip, rHighTip, rTypT) : lerpPt(rIdleTip, rSlamTip, rTypT);
-        drawBeagleV2Paw(rSh, rTip);
+        drawBeagleV2Paw(rSh, trashPaw(rTip, true));
 
         {
             GraphicsState hs = g.Save();
@@ -6390,12 +6563,20 @@ private:
                           v2Nib.y + std::sin(penAngle) * 54.0f - 12.0f + tabletPress * 4.0f }
                     : Pt{ mouseCenter.x + 8.0f, mouseCenter.y - 2.0f + mousePress * 8.0f };
 
-                drawV2LeftArm(lg, effectiveLeftPose, effectiveMouseBlend, leftToolTarget,
+                float leftReach = effectiveMouseBlend;
+                if (showMouse && !physics.trashRight && physics.fileDropProgress > 0.f) {
+                    const Pt hold = physics.trashGrip();
+                    Pt grip{(hold.x - 14.f - physics.bodyShiftX.value) / 0.405f,
+                            (hold.y - 22.f) / 0.405f};
+                    leftToolTarget = lerpPt(leftToolTarget, grip, physics.fileDropProgress);
+                    leftReach += (1.f - leftReach) * physics.fileDropProgress;
+                }
+                drawV2LeftArm(lg, effectiveLeftPose, leftReach, leftToolTarget,
                               poseOverride ? nullptr : &lTarget,
                               cream, taupe, ink, catLW, lVel);
 
                 // Held Hand-Drawn Comic Stylus gripped right at the middle of barrel by Douni's left paw!
-                if (showMouse && isTablet && effectiveMouseBlend > 0.18f) {
+                if (physics.fileDropProgress == 0.f && showMouse && isTablet && effectiveMouseBlend > 0.18f) {
                     float penAlpha = smoothstep(0.18f, 0.42f, effectiveMouseBlend);
                     GraphicsState ps = lg.Save();
                     Pt nibDrawPt = { v2Nib.x, v2Nib.y + tabletPress * 4.0f };
@@ -6413,6 +6594,12 @@ private:
                     physics.douniRightKeyTarget.point().x + impT * 10.0f,
                     physics.douniRightKeyTarget.point().y + impY * 8.5f
                 };
+                if (showMouse && physics.trashRight && physics.fileDropProgress > 0.f) {
+                    const Pt grip = physics.trashGrip();
+                    rTarget = lerpPt(rTarget, {(grip.x-14.f-physics.bodyShiftX.value)/0.405f,
+                                               (grip.y-22.f)/0.405f}, physics.fileDropProgress);
+                    effectiveRightPose += (-1.f-effectiveRightPose) * physics.fileDropProgress;
+                }
                 drawV2RightArm(lg, effectiveRightPose, poseOverride ? nullptr : &rTarget,
                                cream, taupe, ink, catLW, rVel);
 

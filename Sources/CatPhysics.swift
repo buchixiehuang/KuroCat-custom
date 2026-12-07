@@ -335,7 +335,7 @@ final class CatSettings {
         marqueeMode = KeyboardMarqueeMode(rawValue: d.object(forKey: "KuroCat.MarqueeMode") as? Int ?? 3) ?? .all
         keySoundProfile = max(0, min(4, d.object(forKey: "KuroCat.KeySoundProfile") as? Int ?? 0))
         keySoundVolume = max(0, min(100, d.object(forKey: "KuroCat.KeySoundVolume") as? Int ?? 60))
-        purrMode = max(0, min(2, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
+        purrMode = max(0, min(3, d.object(forKey: "KuroCat.PurrMode") as? Int ?? 1))
         purrVolume = max(0, min(100, d.object(forKey: "KuroCat.PurrVolume") as? Int ?? 55))
         skinSwapAnimation = d.object(forKey: "KuroCat.SkinSwapAnimation") as? Bool ?? true
         levelKeyboard = d.object(forKey: "KuroCat.LevelKeyboard") as? Bool ?? true
@@ -692,6 +692,12 @@ final class CatPhysics {
     var mousePressLeft = Spring1D(0)
     var mousePressRight = Spring1D(0)
     var mousePressMiddle = Spring1D(0)
+
+    // Recoverable file-drop interaction. Cursor X and progress are canvas-space values.
+    var fileDropX: CGFloat = 180
+    var fileDropProgress: CGFloat = 0
+    var fileDropActive = false
+    var fileDropHover = false
 
     // Graphics Tablet & Stylus state (auto-activates when a tablet/pen is connected or forced on!)
     static func tabletQuadPoint(u: CGFloat, v: CGFloat) -> CGPoint {

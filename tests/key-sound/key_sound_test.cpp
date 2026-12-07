@@ -98,25 +98,32 @@ int main(int argc, char** argv) {
     CHECK(volumeGain(50) > 0.2f && volumeGain(50) < 0.3f, "volume curve midpoint");
 
     // Cat purr mood state rules & continuous procedural synthesis.
-    CHECK(purrModeFromInt(1) == PurrMode::PetOrSleep && purrModeFromInt(-1) == PurrMode::PetOrSleep,
+    CHECK(purrModeFromInt(1) == PurrMode::PetOrSleep && purrModeFromInt(3) == PurrMode::HeadPetOnly &&
+          purrModeFromInt(4) == PurrMode::PetOrSleep && purrModeFromInt(-1) == PurrMode::PetOrSleep,
           "invalid purrMode should default to PetOrSleep");
-    CHECK(purrTargetLevel(PurrMode::Off, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f) == 0.0f, "Off purr must be 0");
-    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) == 0.0f,
+    CHECK(purrTargetLevel(PurrMode::Off, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f) == 0.0f, "Off purr must be 0");
+    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) == 0.0f,
           "PetOrSleep idle must be 0");
-    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.7f,
+    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.7f,
           "PetOrSleep petting should purr");
-    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.0f, 0.9f, 0.8f, 0.0f, 0.0f, 0.0f) > 0.7f,
+    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.0f, 0.0f, 0.9f, 0.8f, 0.0f, 0.0f, 0.0f) > 0.7f,
           "PetOrSleep sleeping should purr");
-    CHECK(purrTargetLevel(PurrMode::Ambient, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.5f,
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.5f,
           "Ambient mode should purr gently while calm");
-    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.9f,
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.9f,
           "Ambient mode boosts when petting");
-    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 1.0f, 1.0f, 0.25f, 0.0f, 0.0f) == 0.0f,
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 0.9f, 1.0f, 1.0f, 0.25f, 0.0f, 0.0f) == 0.0f,
           "Anger must stop purring");
-    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 1.0f, 1.0f, 0.0f, 0.25f, 0.0f) == 0.0f,
+    CHECK(purrTargetLevel(PurrMode::Ambient, 0.9f, 0.9f, 1.0f, 1.0f, 0.0f, 0.25f, 0.0f) == 0.0f,
           "Dizzy must stop purring");
-    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.9f, 1.0f, 1.0f, 0.0f, 0.0f, 0.25f) == 0.0f,
+    CHECK(purrTargetLevel(PurrMode::PetOrSleep, 0.9f, 0.9f, 1.0f, 1.0f, 0.0f, 0.0f, 0.25f) == 0.0f,
           "Scruff dizzy must stop purring");
+    CHECK(purrTargetLevel(PurrMode::HeadPetOnly, 0.0f, 0.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) > 0.7f,
+          "HeadPetOnly should purr while the head is petted");
+    CHECK(purrTargetLevel(PurrMode::HeadPetOnly, 0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f) == 0.0f,
+          "HeadPetOnly must ignore body petting");
+    CHECK(purrTargetLevel(PurrMode::HeadPetOnly, 0.0f, 0.0f, 0.9f, 0.8f, 0.0f, 0.0f, 0.0f) == 0.0f,
+          "HeadPetOnly must stay silent while sleeping");
 
     KeySoundMixer purrMixer;
     purrMixer.setPurr(1.0f, volumeGain(70));
@@ -207,7 +214,7 @@ int main(int argc, char** argv) {
             jump = std::max(jump, std::abs((int)a[i] - a[i - 1]));
         }
         CHECK(peak > 10 && peak < 12000 && jump < 1000, "purr level or continuity invalid");
-        CHECK(purrTargetLevel(PurrMode::Ambient, 0, 0, 0, 0, 0, 0) > 0, "ambient baseline");
+        CHECK(purrTargetLevel(PurrMode::Ambient, 0, 0, 0, 0, 0, 0, 0) > 0, "ambient baseline");
         chunks.setPurr(0, volumeGain(55)); // Explicit suppression bypasses Ambient mood policy.
         std::vector<int16_t> tail(48000);
         chunks.renderS16(tail.data(), 48000);

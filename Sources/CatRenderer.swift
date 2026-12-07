@@ -408,6 +408,7 @@ enum CatRenderer {
                 drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
             }
             if hasCanvasTransform { ctx.restoreGState() }
+            if !isPreview { drawFileTrashCan(in: ctx, physics: physics) }
             if showEdit {
                 drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale, rotationDeg: rotationDeg, flipped: flipped)
             }
@@ -432,6 +433,7 @@ enum CatRenderer {
                 drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
             }
             if hasCanvasTransform { ctx.restoreGState() }
+            if !isPreview { drawFileTrashCan(in: ctx, physics: physics) }
             if showEdit {
                 drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale, rotationDeg: rotationDeg, flipped: flipped)
             }
@@ -454,6 +456,7 @@ enum CatRenderer {
                 drawFloatingKeycaps(in: ctx, physics: physics, flipped: flipped)
             }
             if hasCanvasTransform { ctx.restoreGState() }
+            if !isPreview { drawFileTrashCan(in: ctx, physics: physics) }
             if showEdit {
                 drawEditOverlay(in: ctx, isEnglish: settings.isEnglish, scale: settings.scale, rotationDeg: rotationDeg, flipped: flipped)
             }
@@ -496,6 +499,7 @@ enum CatRenderer {
         if hasCanvasTransform {
             ctx.restoreGState()
         }
+        if !isPreview { drawFileTrashCan(in: ctx, physics: physics) }
 
         // 10. Clean Transparent Resize & Rotation Edit Box (no blue tint, no flip/done buttons)
         if showEdit {
@@ -507,6 +511,33 @@ enum CatRenderer {
             drawPermissionPill(in: ctx, text: permissionPillText)
         }
 
+        ctx.restoreGState()
+    }
+
+    private static func drawFileTrashCan(in ctx: CGContext, physics: CatPhysics) {
+        let t = max(0, min(1, physics.fileDropProgress))
+        guard t > 0.005 else { return }
+        let x = max(27, min(CatPhysics.canvasSize.width - 27, physics.fileDropX))
+        let y: CGFloat = 246 + (1 - t) * 44
+        ctx.saveGState()
+        ctx.translateBy(x: x, y: y)
+        ctx.setLineWidth(2)
+        ctx.setStrokeColor(NSColor(calibratedRed: 0.14, green: 0.145, blue: 0.16, alpha: 0.92 * t).cgColor)
+        ctx.setFillColor(NSColor(calibratedRed: 0.47, green: 0.51, blue: 0.56, alpha: 0.92 * t).cgColor)
+        let body = CGRect(x: -18, y: -4, width: 36, height: 30)
+        ctx.addPath(CGPath(roundedRect: body, cornerWidth: 5, cornerHeight: 5, transform: nil))
+        ctx.drawPath(using: .fillStroke)
+        ctx.setFillColor(NSColor(calibratedRed: 0.76, green: 0.79, blue: 0.82, alpha: 0.94 * t).cgColor)
+        let lid = CGRect(x: -22, y: -11, width: 44, height: 8)
+        ctx.addPath(CGPath(roundedRect: lid, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        ctx.drawPath(using: .fillStroke)
+        ctx.setStrokeColor(NSColor(calibratedRed: 0.14, green: 0.145, blue: 0.16, alpha: 0.92 * t).cgColor)
+        ctx.addArc(center: CGPoint(x: 0, y: -12), radius: 7, startAngle: .pi, endAngle: 2 * .pi, clockwise: false)
+        ctx.strokePath()
+        ctx.setFillColor((physics.fileDropHover
+            ? NSColor(calibratedRed: 0.58, green: 0.83, blue: 0.42, alpha: 0.96 * t)
+            : NSColor(calibratedRed: 0.20, green: 0.22, blue: 0.25, alpha: 0.96 * t)).cgColor)
+        ctx.fillEllipse(in: CGRect(x: -15, y: -8, width: 30, height: 5))
         ctx.restoreGState()
     }
 

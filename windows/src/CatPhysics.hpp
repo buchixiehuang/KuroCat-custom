@@ -62,7 +62,8 @@ struct CatSettings {
     bool keyboardMarquee = true;
     int keySoundProfile = 0; // keysound::Profile: 0 = off, 1 = linear, 2 = tactile, 3 = clicky, 4 = mahjong
     int keySoundVolume = 60; // 0..100
-    int purrMode = 1;        // keysound::PurrMode: 0 = off, 1 = pet/sleep (default), 2 = always
+    int purrMode = 1;        // keysound::PurrMode: 0 = off, 1 = pet/sleep, 2 = ambient, 3 = head pet only
+    int trashSoundVolume = 60;
     int purrVolume = 55;     // 0..100
     bool skinSwapAnimation = true;
     bool levelKeyboard = true;
@@ -129,7 +130,8 @@ struct CatSettings {
         keyboardMarquee  = readDword(L"KeyboardMarquee", 1) != 0;
         keySoundProfile  = std::clamp(static_cast<int>(readDword(L"KeySoundProfile", 0)), 0, 4);
         keySoundVolume   = std::clamp(static_cast<int>(readDword(L"KeySoundVolume", 60)), 0, 100);
-        purrMode         = std::clamp(static_cast<int>(readDword(L"PurrMode", 1)), 0, 2);
+        purrMode         = std::clamp(static_cast<int>(readDword(L"PurrMode", 1)), 0, 3);
+        trashSoundVolume = std::clamp(static_cast<int>(readDword(L"TrashSoundVolume", 60)), 0, 100);
         purrVolume       = std::clamp(static_cast<int>(readDword(L"PurrVolume", 55)), 0, 100);
         skinSwapAnimation = readDword(L"SkinSwapAnimation", 1) != 0;
         levelKeyboard    = readDword(L"LevelKeyboard", 1) != 0;
@@ -237,6 +239,7 @@ struct CatSettings {
         writeDword(L"KeySoundProfile", static_cast<DWORD>(keySoundProfile));
         writeDword(L"KeySoundVolume", static_cast<DWORD>(keySoundVolume));
         writeDword(L"PurrMode", static_cast<DWORD>(purrMode));
+        writeDword(L"TrashSoundVolume", static_cast<DWORD>(trashSoundVolume));
         writeDword(L"PurrVolume", static_cast<DWORD>(purrVolume));
         writeDword(L"SkinSwapAnimation", skinSwapAnimation ? 1 : 0);
         writeDword(L"LevelKeyboard", levelKeyboard ? 1 : 0);
@@ -456,6 +459,41 @@ public:
     Spring1D mousePressLeft{0.0f};
     Spring1D mousePressRight{0.0f};
     Spring1D mousePressMiddle{0.0f};
+
+    float fileDropProgress = 0.0f;
+    bool fileDropHover = false;
+    float trashFeedbackRemaining = 0.0f;
+    static constexpr float TrashFeedbackDuration = 1.45f;
+    static constexpr float TrashScale = 2.5f;
+    static constexpr float PaperFlightDuration = 0.28f;
+    Pt paperRelease{};
+    unsigned recycledCount = 0;
+
+    bool trashRight = false;
+    Pt trashTarget{84.f,134.f};
+
+    void followTrash(Pt cursor, float dt) {
+        const float middle = SeatAnchor.x + bodyShiftX.value;
+        if (std::abs(cursor.x - middle) > 12.f || fileDropProgress == 0.f)
+            trashRight = cursor.x >= middle;
+        const float side = trashRight ? 1.f : -1.f;
+        Pt target{middle + side * std::clamp(side * (cursor.x-middle), 75.f, 137.f),
+                  std::clamp(cursor.y, 92.f, 191.f)};
+        const float margin = 18.f * TrashScale;
+        target.x = std::clamp(target.x, margin, CanvasWidth-margin);
+        const float blend = fileDropProgress == 0.f ? 1.f : 1.f - std::exp(-18.f * dt);
+        trashTarget.x += (target.x - trashTarget.x) * blend;
+        trashTarget.y += (target.y - trashTarget.y) * blend;
+    }
+
+    Pt trashOpening() const {
+        return {trashTarget.x, trashTarget.y + 18.f * (1.f-fileDropProgress)};
+    }
+
+    Pt trashGrip() const {
+        const Pt mouth = trashOpening();
+        return {mouth.x + (trashRight ? -13.f : 13.f) * TrashScale, mouth.y + TrashScale};
+    }
 
     static constexpr float StylusBarrelGripDistance = 18.15f;
     static constexpr float StylusBaseAngle = -2.45f;

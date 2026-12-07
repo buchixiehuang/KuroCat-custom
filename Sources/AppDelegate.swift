@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.3"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.4"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -129,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         catView.onDropSkinFiles = { [weak self] urls in
             for url in urls { self?.importDroppedFile(from: url) }
         }
+        catView.onDropTrashFiles = { [weak self] urls in self?.trashDroppedFiles(urls) }
 
         // Wire dual-layer InputEngine -> CatPhysics
         let engine = InputEngine.shared
@@ -713,6 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         physics.step(dt: dt, windowFrameInScreen: physicsFrame)
         KeySoundEngine.shared.updatePurrMood(
             petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
+            headPetIntensity: Float(physics.petHeadIntensity),
             sleepiness: Float(physics.sleepiness),
             lieIntensity: Float(physics.lieIntensity.value),
             angerIntensity: Float(physics.angerIntensity.value),
@@ -1581,6 +1583,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func trashDroppedFiles(_ urls: [URL]) {
+        let fm = FileManager.default
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+        var moved = 0
+        var failures: [String] = []
+        for url in urls.prefix(4096) {
+            guard url.isFileURL else { failures.append(url.lastPathComponent + ": " + L("不是本地文件", "not a local file", "не локальный файл")); continue }
+            let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+            guard resolved.path != "/", resolved.path != home.path, fm.fileExists(atPath: url.path) else {
+                failures.append(url.lastPathComponent + ": " + L("路径不存在或不能安全回收", "missing or unsafe target", "путь отсутствует или небезопасен")); continue
+            }
+            do {
+                try fm.trashItem(at: url, resultingItemURL: nil)
+                moved += 1
+            } catch {
+                failures.append(url.lastPathComponent + ": " + error.localizedDescription)
+            }
+        }
+        if moved > 0 {
+            overlayWindow.catView.showToast(text: L("已移入废纸篓（\(moved) 项）", "Moved to Trash (\(moved))", "Перемещено в корзину (\(moved))"))
+        }
+        if !failures.isEmpty {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("部分项目未能移入废纸篓", "Some items could not be moved to Trash", "Некоторые элементы не удалось переместить в корзину")
+            alert.informativeText = failures.prefix(8).joined(separator: "\n")
+            alert.addButton(withTitle: L("知道了", "OK", "Понятно"))
+            runModalAlert(alert)
+        }
+    }
+
     @objc private func openSkinWorkshop() {
         if let url = URL(string: Self.skinWorkshopURLString) {
             NSWorkspace.shared.open(url)
@@ -1946,9 +1979,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
         let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
         let message = L(
-            "• 紧急热修与致歉：为避免部分用户拖拽至屏幕边缘时出现卡在边缘无法拉出或闪退的情况，本次紧急移除 v1.7.2 实验性「屏幕贴边扒边只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n• 稳定性与渲染修复：修复系统媒体状态监听管道读取与 EOF 处理异常，以及比格犬皮肤在翻转/旋转下的图形状态泄漏与密码框统计时序。\n\n• 保留 v1.7.2 核心改进：密码框自动闭眼隐私保护、系统 Now Playing 耳机识别（支持浏览器与汽水音乐，排除 DAW 空闲误触发）及音效/呼噜声可靠性修复。",
-            "• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked at an edge in v1.7.2 is automatically brought back inside the screen on launch.\n\n• Stability & Rendering Fixes: Hardened Now Playing pipe reading/EOF cleanup, fixed a Beagle skin graphics state leak under flip/rotation, and closed a password-field stats timing gap.\n\n• Kept from v1.7.2: Password-field eye closure, macOS Now Playing headphone detection (browsers & Soda Music without idle DAW false positives), and key-sound/purr reliability fixes.",
-            "• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция у края экрана автоматически возвращается внутрь экрана.\n\n• Стабильность и рендеринг: усилена работа канала Now Playing и завершение потока (EOF), исправлена утечка графического состояния для скина бигля при отражении/повороте и синхронизация подсчёта нажатий в полях пароля.\n\n• Сохранено из v1.7.2: закрытие глаз в полях пароля, наушники по Now Playing (браузеры и Soda Music без ложных срабатываний DAW) и исправления звука."
+            "• 桌面文件回收：拖动文件到小猫附近时会伸出垃圾桶；将文件放入桶口后移入系统废纸篓，可还原。皮肤文件拖到桶口会按回收处理，拖到其他位置仍保留导入功能。\n\n• 紧急热修与致歉：为避免部分用户拖拽至屏幕边缘时出现卡在边缘无法拉出或闪退的情况，本次紧急移除 v1.7.2 实验性「屏幕贴边扒边只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n• 稳定性与渲染修复：修复系统媒体状态监听管道读取与 EOF 处理异常，以及比格犬皮肤在翻转/旋转下的图形状态泄漏与密码框统计时序。\n\n• 保留 v1.7.2 核心改进：密码框自动闭眼隐私保护、系统 Now Playing 耳机识别（支持浏览器与汽水音乐，排除 DAW 空闲误触发）及音效/呼噜声可靠性修复。",
+            "• Desktop file trash: Drag files near the cat to reveal a small trash can. Dropping into its opening moves them to the system Trash, where they can be restored. Skin files dropped into the can are trashed; skin drops elsewhere still import as before.\n\n• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked at an edge in v1.7.2 is automatically brought back inside the screen on launch.\n\n• Stability & Rendering Fixes: Hardened Now Playing pipe reading/EOF cleanup, fixed a Beagle skin graphics state leak under flip/rotation, and closed a password-field stats timing gap.\n\n• Kept from v1.7.2: Password-field eye closure, macOS Now Playing headphone detection (browsers & Soda Music without idle DAW false positives), and key-sound/purr reliability fixes.",
+            "• Корзина для файлов: при перетаскивании файлов к котику появляется небольшая корзина. Если отпустить файл над её отверстием, он попадёт в системную корзину, откуда его можно восстановить. Файлы скинов, брошенные в корзину, удаляются туда; при сбросе в другое место сохраняется импорт скина.\n\n• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция у края экрана автоматически возвращается внутрь экрана.\n\n• Стабильность и рендеринг: усилена работа канала Now Playing и завершение потока (EOF), исправлена утечка графического состояния для скина бигля при отражении/повороте и синхронизация подсчёта нажатий в полях пароля.\n\n• Сохранено из v1.7.2: закрытие глаз на паролях, наушники по Now Playing (браузеры и Soda Music без ложных срабатываний DAW) и исправления звука."
         )
         presentNonModalUpdatePrompt(
             title: title,
