@@ -64,4 +64,3 @@ GitHub Release 必须有该 EXE 资源及 SHA-256 digest，程序校验相同才
 公开仓库为 https://github.com/buchixiehuang/KuroCat-custom 。
 本地维护分支为 custom/main，upstream 跟踪原版，只允许获取。
 本地整理快照的提交作者标记为 Codex <codex@localhost>。
-

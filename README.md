@@ -1,3 +1,16 @@
+# KuroCat Custom for Windows
+
+Custom Windows build based on chanke17/KuroCat, maintained by buchixiehuang.
+Includes cursor skins and sizing, head-petting purr mode, file recycling with a following silver bin,
+cat-eye coloured feedback, and three fading bin impacts with volume control.
+
+Download the Windows executable from [Releases](https://github.com/buchixiehuang/KuroCat-custom/releases/latest).
+v1.7.14 and later check this custom repository for updates and verify the GitHub asset SHA-256.
+Earlier local versions require one manual update. See [CUSTOM.md](CUSTOM.md) for merge and release instructions.
+Current custom releases support Windows x64. The original upstream documentation follows.
+
+---
+
 <p align="center">
   <img src="assets/readme/hero.svg" width="100%" alt="KuroCat — a tiny native black cat that types, mouses and games right along with you. macOS, Windows, Linux / UOS.">
 </p>
