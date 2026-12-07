@@ -12,7 +12,7 @@ static int g_failures = 0;
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++g_failures; } } while (0)
 
 static const char* kRelease = R"JSON({
-  "url": "https://api.github.com/repos/chanke17/KuroCat/releases/1",
+  "url": "https://api.github.com/repos/buchixiehuang/KuroCat-custom/releases/1",
   "html_url": "https://evil.example/releases/tag/v1.5.3",
   "tag_name": "v1.5.3",
   "draft": false,
@@ -20,7 +20,7 @@ static const char* kRelease = R"JSON({
   "author": { "login": "chanke17", "id": 1, "site_admin": false },
   "assets": [
     {
-      "url": "https://api.github.com/repos/chanke17/KuroCat/releases/assets/1",
+      "url": "https://api.github.com/repos/buchixiehuang/KuroCat-custom/releases/assets/1",
       "name": "KuroCat-Linux-x86_64.tar.gz",
       "label": null,
       "uploader": { "login": "github-actions[bot]", "id": 41898282, "type": "Bot" },
@@ -31,12 +31,12 @@ static const char* kRelease = R"JSON({
     {
       "name": "KuroCat-macOS-universal.zip",
       "digest": "SHA256:0DCE29D2B7B8145E3CEF456D70A8539F500B4A50DFD7A7389E2B6A4532E0E8BE",
-      "browser_download_url": "https://github.com/chanke17/KuroCat/releases/download/v1.5.3/KuroCat-macOS-universal.zip"
+      "browser_download_url": "https://github.com/buchixiehuang/KuroCat-custom/releases/download/v1.5.3/KuroCat-macOS-universal.zip"
     },
     {
       "name": "KuroCat-Windows-x64.exe",
       "digest": null,
-      "browser_download_url": "https://github.com/chanke17/KuroCat/releases/download/v1.5.3/KuroCat-Windows-x64.exe"
+      "browser_download_url": "https://github.com/buchixiehuang/KuroCat-custom/releases/download/v1.5.3/KuroCat-Windows-x64.exe"
     },
     {
       "name": "KuroCat-Linux-arm64.tar.gz",
@@ -69,7 +69,7 @@ int main() {
 
     // File hashing
     {
-        const char* path = "/tmp/kurocat_update_verify_test.bin";
+        const char* path = "kurocat_update_verify_test.bin";
         FILE* f = std::fopen(path, "wb");
         CHECK(f != nullptr);
         if (f) { std::fputs("abc", f); std::fclose(f); }
@@ -100,8 +100,8 @@ int main() {
         CHECK(r.tag == "v1.5.3");
         CHECK(r.sha256 == "95bdc9b6847fb8eac99e7277941bc5687f0d84001e0de01a76ee1991fa261543");
         // URLs from the JSON are ignored; locations are rebuilt from constants.
-        CHECK(r.pageUrl == "https://github.com/chanke17/KuroCat/releases/tag/v1.5.3");
-        CHECK(r.githubPath == "/chanke17/KuroCat/releases/download/v1.5.3/KuroCat-Linux-x86_64.tar.gz");
+        CHECK(r.pageUrl == "https://github.com/buchixiehuang/KuroCat-custom/releases/tag/v1.5.3");
+        CHECK(r.githubPath == "/buchixiehuang/KuroCat-custom/releases/download/v1.5.3/KuroCat-Linux-x86_64.tar.gz");
         CHECK(r.mirrorPath == "/downloads/KuroCat-Linux-x86_64.tar.gz?sharecode=JVAABIVZ7L");
     }
     {

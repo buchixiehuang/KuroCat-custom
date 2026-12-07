@@ -1,0 +1,28 @@
+name: Build custom Windows
+on:
+  push:
+    branches: [custom/main]
+  pull_request:
+    branches: [custom/main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Check updater integrity
+        shell: cmd
+        run: cl /nologo /std:c++17 /EHsc /utf-8 /I shared tests/update-verify/update_verify_test.cpp /Fe:update-verify.exe && update-verify.exe
+      - name: Build Windows
+        shell: cmd
+        run: windows\build.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KuroCat-Windows-x64
+          path: windows/KuroCat.exe
+          if-no-files-found: error

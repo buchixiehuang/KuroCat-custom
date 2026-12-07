@@ -98,16 +98,16 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.13";
+constexpr const wchar_t* APP_VERSION = L"1.7.14";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
 constexpr double FRAME_INTERVAL = 1.0 / 60.0;
 // Release page shown when an update cannot be installed automatically. The in-app updater only
 // installs an exe whose SHA-256 matches the digest GitHub publishes for the release asset
-// (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
-constexpr const wchar_t* UPDATE_PAGE_URL = L"https://github.com/chanke17/KuroCat/releases/latest";
-constexpr const wchar_t* UPDATE_MIRROR_PAGE_URL = L"https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
+// (see shared/UpdateVerify.hpp).
+constexpr const wchar_t* UPDATE_PAGE_URL = L"https://github.com/buchixiehuang/KuroCat-custom/releases/latest";
+
 constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Windows-x64.exe";
 constexpr size_t UPDATE_MAX_DOWNLOAD_BYTES = 256u * 1024u * 1024u;
 constexpr UINT WM_TRAYICON = WM_APP + 1;
@@ -941,57 +941,22 @@ DWORD WINAPI updateCheckThreadProc(LPVOID param) {
     HINTERNET hSession = openWinHttpSession(ua);
     if (hSession) {
         WinHttpSetTimeouts(hSession, 8000, 8000, 8000, 8000);
-        // Release notes are display-only text from the mirror's version.json (they never decide what
-        // gets installed), so they are shown whichever source supplied the version below.
-        std::string mirrorBody;
-        HINTERNET hMirror = WinHttpConnect(hSession, utf8ToWide(kuro_update::MIRROR_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (hMirror) {
-            mirrorBody = fetchHttpsPath(hMirror, L"/version.json?sharecode=JVAABIVZ7L");
-            res->notesZh = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog_zh", "notes_zh" }));
-            res->notesEn = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog_en", "notes_en" }));
-            res->notes = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog", "notes", "release_notes", "body" }));
-        }
-        // 1) GitHub Releases: version + the SHA-256 digest GitHub computed for our asset.
         if (HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(kuro_update::GITHUB_API_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0)) {
-            std::string body = fetchHttpsPath(hConnect, utf8ToWide(kuro_update::GITHUB_API_LATEST_PATH), true);
-            kuro_update::ReleaseAsset rel = kuro_update::parseGitHubRelease(body, UPDATE_ASSET_NAME);
-            if (rel.ok) {
+            const std::string body = fetchHttpsPath(hConnect, utf8ToWide(kuro_update::GITHUB_API_LATEST_PATH), true);
+            const auto release = kuro_update::parseGitHubRelease(body, UPDATE_ASSET_NAME);
+            if (release.ok) {
                 res->ok = true;
-                res->latestTag = utf8ToWide(rel.tag);
-                res->releaseUrl = utf8ToWide(rel.pageUrl);
-                // Notes in the mirror's version.json may describe a different release than GitHub's latest.
-                if (extractJsonStringField(mirrorBody, "tag_name") != rel.tag) {
-                    res->notesZh.clear();
-                    res->notesEn.clear();
-                    res->notes.clear();
-                }
+                res->latestTag = utf8ToWide(release.tag);
+                res->releaseUrl = utf8ToWide(release.pageUrl);
+                res->notes = utf8ToWide(extractJsonStringField(body, "body"));
                 res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
-                if (rel.verifiable) {
-                    res->sha256 = rel.sha256;
-                    res->githubPath = rel.githubPath;
-                    res->mirrorPath = rel.mirrorPath;
+                if (release.verifiable) {
+                    res->sha256 = release.sha256;
+                    res->githubPath = release.githubPath;
                 }
             }
             WinHttpCloseHandle(hConnect);
         }
-        // 2) GitHub unreachable (common in mainland China): the mirror may still tell us a newer
-        //    version exists, but without a GitHub digest we only offer the download page.
-        if (!res->ok && hMirror) {
-            std::string tag = extractJsonStringField(mirrorBody, "tag_name");
-            if (tag.empty()) {
-                tag = extractVersionFromHtml(fetchHttpsPath(hMirror, L"/?sharecode=JVAABIVZ7L"));
-                res->notesZh.clear();
-                res->notesEn.clear();
-                res->notes.clear();
-            }
-            if (kuro_update::isSafeVersionTag(tag)) {
-                res->ok = true;
-                res->latestTag = utf8ToWide(tag);
-                res->releaseUrl = UPDATE_MIRROR_PAGE_URL;
-                res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
-            }
-        }
-        if (hMirror) WinHttpCloseHandle(hMirror);
         WinHttpCloseHandle(hSession);
     }
 
@@ -1051,7 +1016,6 @@ DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
     const std::string expectedSha = p->expectedSha256;
     const std::pair<const char*, std::string> sources[] = {
         { kuro_update::GITHUB_HOST, p->githubPath },
-        { kuro_update::MIRROR_HOST, p->mirrorPath },
     };
     delete p;
     auto* res = new UpdateDownloadResult();
@@ -1061,7 +1025,7 @@ DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
     HINTERNET hSession = openWinHttpSession(ua);
     if (hSession) {
         WinHttpSetTimeouts(hSession, 10000, 10000, 30000, 60000);
-        // Try GitHub first, then the mirror; accept whichever download matches GitHub's SHA-256.
+        // Accept only the custom release bytes matching GitHub's SHA-256.
         for (const auto& src : sources) {
             if (src.second.empty()) continue;
             HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(src.first).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
@@ -7336,7 +7300,7 @@ static LONG WINAPI kuroCrashFilter(EXCEPTION_POINTERS* ep) {
             char line[384] = {};
             int len = std::snprintf(
                 line, sizeof(line),
-                "%04u-%02u-%02u %02u:%02u:%02u.%03u v1.7.13 code=0x%08lX addr=0x%016llX mod=%s rva=0x%llX\r\n",
+                "%04u-%02u-%02u %02u:%02u:%02u.%03u v1.7.14 code=0x%08lX addr=0x%016llX mod=%s rva=0x%llX\r\n",
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
                 static_cast<unsigned long>(code), static_cast<unsigned long long>(addrVal),
                 modUtf8, static_cast<unsigned long long>(rva));

@@ -2,7 +2,7 @@
 
 本仓库保存本次定制源码，原版来自 https://github.com/chanke17/KuroCat 。
 
-- 当前 Windows 定制版为 v1.7.13。
+- 当前 Windows 定制版为 v1.7.14。
 - 原版基线为 v1.7.3，提交 202bcc396da0ec8145b4658adb415671a2fb25a5。
 - 定制分支为 custom/main，upstream 远程用于跟踪原版。
 - 本地 v1.7.4 至 v1.7.13 的改动在建立仓库前已经发生，本仓库以一次源码快照导入，未伪造历史提交。
@@ -40,8 +40,16 @@ windows/audio/trash-drop.pcm 为内嵌音源，许可见同目录 LICENSE.txt。
 8. 审查后合并回 custom/main，再打 custom-v版本号 标签。
 
 原版版本号与定制版本记录应分开管理，不能通过覆盖目录的方式升级。
-当前程序内检查更新仍连接原版发布地址。建立自有发布渠道和修改更新器之前，
-定制版通过分享包手动更新。
+Windows v1.7.14 起，程序内检查更新连接 https://github.com/buchixiehuang/KuroCat-custom/releases/latest 。
+发布标签使用标准版本号，例如 v1.7.14；Windows 资源名固定为 KuroCat-Windows-x64.exe。
+GitHub Release 必须有该 EXE 资源及 SHA-256 digest，程序校验相同才可安装。
+首次从旧版迁入此渠道，需要手动运行 v1.7.14。
+朋友之后可在程序里检查定制更新。没有配置原版镜像回退。
+
+原版 macOS/Linux 自动发布和网页部署 workflow 已保存在 .yml.disabled 文件中。
+定制仓库只自动编译 Windows 和验证更新校验逻辑，不自动发布安装包。
+发布前人工完成合并、功能检查并更新版本，再创建正式 Release、上传 EXE，
+下载已发布资源并核对 SHA-256。CI artifact 是构建产物，朋友从 Releases 获取正式版本。
 
 ## 当前验证记录
 
@@ -53,7 +61,7 @@ windows/audio/trash-drop.pcm 为内嵌音源，许可见同目录 LICENSE.txt。
 
 ## 仓库状态
 
-GitHub 登录暂未完成，仓库先保存在本地，尚未创建云端 origin。
-本地提交使用 Codex <codex@localhost> 标记自动整理的源码快照。
-以后登录成功后，可以创建自己的 GitHub 仓库，再添加 origin 并推送 custom/main。
-upstream 只用于读取原版更新。
+公开仓库为 https://github.com/buchixiehuang/KuroCat-custom 。
+本地维护分支为 custom/main，upstream 跟踪原版，只允许获取。
+本地整理快照的提交作者标记为 Codex <codex@localhost>。
+

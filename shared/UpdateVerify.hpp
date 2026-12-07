@@ -3,8 +3,8 @@
 // Trust model
 // -----------
 // * The ONLY source of truth for "which bytes are a real KuroCat release" is the GitHub Release
-//   of chanke17/KuroCat. Every release asset there carries a SHA-256 digest computed by GitHub
-//   ("digest": "sha256:<hex>") in the REST API response of /repos/chanke17/KuroCat/releases/latest.
+//   of buchixiehuang/KuroCat-custom. Every release asset there carries a SHA-256 digest computed by GitHub
+//   ("digest": "sha256:<hex>") in the REST API response of /repos/buchixiehuang/KuroCat-custom/releases/latest.
 // * The binary itself may be fetched from GitHub or from the WorkBuddy mirror (faster in mainland
 //   China), but it is only installed when its SHA-256 matches the digest GitHub reported.
 // * If the digest cannot be obtained (GitHub API unreachable, old release without digests), the
@@ -25,11 +25,11 @@
 
 namespace kuro_update {
 
-constexpr const char* GITHUB_OWNER_REPO = "chanke17/KuroCat";
+constexpr const char* GITHUB_OWNER_REPO = "buchixiehuang/KuroCat-custom";
 constexpr const char* GITHUB_API_HOST = "api.github.com";
-constexpr const char* GITHUB_API_LATEST_PATH = "/repos/chanke17/KuroCat/releases/latest";
+constexpr const char* GITHUB_API_LATEST_PATH = "/repos/buchixiehuang/KuroCat-custom/releases/latest";
 constexpr const char* GITHUB_HOST = "github.com";
-constexpr const char* GITHUB_RELEASES_PAGE = "https://github.com/chanke17/KuroCat/releases/latest";
+constexpr const char* GITHUB_RELEASES_PAGE = "https://github.com/buchixiehuang/KuroCat-custom/releases/latest";
 constexpr const char* MIRROR_HOST = "kurocat-download.app.workbuddy.host";
 constexpr const char* MIRROR_QUERY = "?sharecode=JVAABIVZ7L";
 
@@ -365,11 +365,11 @@ struct ReleaseAsset {
     std::string tag;          // e.g. "v1.5.4"
     std::string pageUrl;      // release page shown to the user
     std::string sha256;       // lowercase hex, 64 chars, only when verifiable
-    std::string githubPath;   // "/chanke17/KuroCat/releases/download/<tag>/<asset>" on github.com
+    std::string githubPath;   // "/buchixiehuang/KuroCat-custom/releases/download/<tag>/<asset>" on github.com
     std::string mirrorPath;   // "/downloads/<asset>?sharecode=..." on the WorkBuddy mirror
 };
 
-/// Parses the body of GET https://api.github.com/repos/chanke17/KuroCat/releases/latest and picks
+/// Parses the body of GET https://api.github.com/repos/buchixiehuang/KuroCat-custom/releases/latest and picks
 /// the asset named exactly `assetName`. Download locations are built from constants + the
 /// validated tag; URLs inside the JSON are never followed.
 inline ReleaseAsset parseGitHubRelease(const std::string& body, const std::string& assetName) {
