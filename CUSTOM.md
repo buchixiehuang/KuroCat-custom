@@ -57,4 +57,3 @@ GitHub 登录暂未完成，仓库先保存在本地，尚未创建云端 origin
 本地提交使用 Codex <codex@localhost> 标记自动整理的源码快照。
 以后登录成功后，可以创建自己的 GitHub 仓库，再添加 origin 并推送 custom/main。
 upstream 只用于读取原版更新。
-
