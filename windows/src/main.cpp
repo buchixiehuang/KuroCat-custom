@@ -98,7 +98,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 
 namespace {
 
-constexpr const wchar_t* APP_VERSION = L"1.7.14";
+constexpr const wchar_t* APP_VERSION = L"1.7.15";
 constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray owner window so newer builds can take over older ones
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
@@ -3772,6 +3772,7 @@ enum CtrlId : int {
     ID_BTN_BATCH_DEL_SKIN,
     ID_EYE_COMBO,
     ID_KB_COMBO,
+    ID_KB_MODEL_COMBO,
     ID_BTN_IMPORT_KB,
     ID_SCALE_SCROLL,
     ID_SCALE_VAL,
@@ -3958,6 +3959,8 @@ void rebuildCombosAndSync(AppState& app) {
         }
         SendMessageW(kbCb, CB_SETCURSEL, (WPARAM)sel, 0);
     }
+
+    SendDlgItemMessageW(hwnd, ID_KB_MODEL_COMBO, CB_SETCURSEL, app.settings.keyboardBaseModel, 0);
 
     // Scale & Rotation sliders
     int scalePct = std::clamp((int)std::lround(app.settings.scale * 100.0f), 45, 250);
@@ -4552,6 +4555,10 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     app->settings.overrideSkinIris = true;
                     app->settings.eyeTheme = (EyeColorTheme)sel;
                     app->settings.saveToRegistry();
+                } else if (id == ID_KB_MODEL_COMBO && sel <= 1) {
+                    app->settings.keyboardBaseModel = sel;
+                    app->settings.saveToRegistry();
+                    app->forceRedraw = true;
                 } else if (id == ID_KB_COMBO) {
                     if (sel < 3) {
                         app->settings.customKeyboard.clear();
@@ -4810,7 +4817,7 @@ void showSettingsWindow(AppState& app) {
     float dpiScale = GetDeviceCaps(screen, LOGPIXELSY) / 96.0f;
     ReleaseDC(nullptr, screen);
 
-    const int W = 520, H = 642;
+    const int W = 520, H = 680;
     // WS_CLIPCHILDREN: when the window repaints itself (a tab switch), its erasing and painting leave
     // the controls alone. Without it the whole content was wiped first and drawn again control by
     // control, which showed as the card going blank for a moment.
@@ -4914,6 +4921,12 @@ void showSettingsWindow(AppState& app) {
         addTabCtrl(0, L"STATIC", tr(L"\u952E\u76D8\u914D\u8272", L"Keyboard", L"Клавиатура"), SS_LEFT, xL, mid(20), 80, 20, 0);
         addTabCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, xC, y, 280, 220, ID_KB_COMBO);
         addTabCtrl(0, L"BUTTON", tr(L"\u5BFC\u5165\u2026", L"Import...", L"Импорт..."), BS_OWNERDRAW | WS_TABSTOP, 406, y, 78, 24, ID_BTN_IMPORT_KB);
+        y += dy;
+
+        addTabCtrl(0, L"STATIC", tr(L"键盘模型", L"Key Model", L"Модель"), SS_LEFT, xL, mid(20), 80, 20, 0);
+        HWND modelCb = addTabCtrl(0, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP, xC, y, 364, 120, ID_KB_MODEL_COMBO);
+        SendMessageW(modelCb, CB_ADDSTRING, 0, (LPARAM)tr(L"键盘基础模型1", L"Keyboard Base Model 1", L"Базовая модель клавиатуры 1"));
+        SendMessageW(modelCb, CB_ADDSTRING, 0, (LPARAM)tr(L"键盘基础模型2", L"Keyboard Base Model 2", L"Базовая модель клавиатуры 2"));
         y += dy;
 
         addTabCtrl(0, L"STATIC", tr(L"\u77B3\u8272", L"Eye Color", L"Глаза"), SS_LEFT, xL, mid(20), 80, 20, 0);
@@ -7300,7 +7313,7 @@ static LONG WINAPI kuroCrashFilter(EXCEPTION_POINTERS* ep) {
             char line[384] = {};
             int len = std::snprintf(
                 line, sizeof(line),
-                "%04u-%02u-%02u %02u:%02u:%02u.%03u v1.7.14 code=0x%08lX addr=0x%016llX mod=%s rva=0x%llX\r\n",
+                "%04u-%02u-%02u %02u:%02u:%02u.%03u v1.7.15 code=0x%08lX addr=0x%016llX mod=%s rva=0x%llX\r\n",
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
                 static_cast<unsigned long>(code), static_cast<unsigned long long>(addrVal),
                 modUtf8, static_cast<unsigned long long>(rva));

@@ -2,7 +2,7 @@
 
 本仓库保存本次定制源码，原版来自 https://github.com/chanke17/KuroCat 。
 
-- 当前 Windows 定制版为 v1.7.14。
+- 当前 Windows 定制版为 v1.7.15。
 - 原版基线为 v1.7.3，提交 202bcc396da0ec8145b4658adb415671a2fb25a5。
 - 定制分支为 custom/main，upstream 远程用于跟踪原版。
 - 本地 v1.7.4 至 v1.7.13 的改动在建立仓库前已经发生，本仓库以一次源码快照导入，未伪造历史提交。
@@ -64,3 +64,9 @@ GitHub Release 必须有该 EXE 资源及 SHA-256 digest，程序校验相同才
 公开仓库为 https://github.com/buchixiehuang/KuroCat-custom 。
 本地维护分支为 custom/main，upstream 跟踪原版，只允许获取。
 本地整理快照的提交作者标记为 Codex <codex@localhost>。
+
+## v1.7.15
+
+新增 Windows 键盘基础模型1/2切换；模型2采用圆角底座、细边框、窄键隙，修正小尺寸下五个符号的粗重感。坐姿和拎起共用设置，重启保存。本次从 v1.7.14 基线单独移植，不包含心愿互动或四足造型预览。MSVC x64 构建通过。
+
+感谢原作者 chanke17 和 KuroCat 贡献者；本仓库是基于原版的第三方定制版。

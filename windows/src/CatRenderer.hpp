@@ -646,7 +646,7 @@ public:
         if (scruff > 0.005f) {
             drawNativeScruffDragCat(g, physics, skin, settings.eyeTheme, kbSkin, settings.keyboardTheme,
                                     settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.overrideSkinIris, scruff,
-                                    settings.flipHorizontal);
+                                    settings.flipHorizontal, settings.keyboardBaseModel);
             if (!physics.floatingKeycaps.empty()) {
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
@@ -669,7 +669,7 @@ public:
             } else {
                 drawMouse(g, physics, kbSkin);
             }
-            drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
+            drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal, settings.keyboardBaseModel);
         }
 
         const skinswap::Tracker& swap = physics.skinSwap;
@@ -1929,7 +1929,144 @@ private:
         return { top, skirt, (BYTE)(dark ? 41 : 140) };
     }
 
-    static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool showLegends, bool marquee, bool flipped = false) {
+    // Canvas arcTo equivalent: true circular corners, rather than corner-control Beziers.
+    static void addWorkshopQuad(Gdiplus::GraphicsPath& path, Pt tl, Pt tr, Pt br, Pt bl, float radius) {
+        const Pt pts[4] = {tl, tr, br, bl};
+        path.StartFigure();
+        Pt last = {(tl.x + tr.x) * 0.5f, (tl.y + tr.y) * 0.5f};
+        for (int i : {1, 2, 3, 0}) {
+            const Pt p = pts[i], prev = pts[(i + 3) % 4], next = pts[(i + 1) % 4];
+            float a = std::hypot(prev.x - p.x, prev.y - p.y);
+            float b = std::hypot(next.x - p.x, next.y - p.y);
+            if (a < 0.001f || b < 0.001f) continue;
+            Pt u = {(prev.x - p.x) / a, (prev.y - p.y) / a};
+            Pt v = {(next.x - p.x) / b, (next.y - p.y) / b};
+            float half = std::acos(std::clamp(u.x * v.x + u.y * v.y, -1.0f, 1.0f)) * 0.5f;
+            float tangent = std::tan(half);
+            float r = std::min(radius, std::min(a, b) * 0.49f * tangent);
+            float d = r / tangent;
+            Pt entry = {p.x + u.x * d, p.y + u.y * d};
+            Pt exit = {p.x + v.x * d, p.y + v.y * d};
+            float bisector = std::hypot(u.x + v.x, u.y + v.y);
+            float centerDist = r / std::sin(half);
+            Pt center = {p.x + (u.x + v.x) / bisector * centerDist,
+                         p.y + (u.y + v.y) / bisector * centerDist};
+            float start = std::atan2(entry.y - center.y, entry.x - center.x) * 180.0f / 3.14159265f;
+            float sweep = 180.0f - half * 360.0f / 3.14159265f;
+            path.AddLine(last.x, last.y, entry.x, entry.y);
+            path.AddArc(center.x - r, center.y - r, r * 2, r * 2, start, sweep);
+            last = exit;
+        }
+        path.CloseFigure();
+    }
+
+    static void drawWorkshopKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics,
+            const KeyboardSkinSpec& skin, EyeColorTheme eyeTheme, bool showLegends, bool marquee, bool flipped) {
+        using namespace Gdiplus;
+        Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
+        Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
+        Pt bl = KeyboardLayout::screenQuadPoint(-0.016f, 1.04f);
+        Pt br = KeyboardLayout::screenQuadPoint(1.016f, 1.04f);
+        GraphicsPath shadow, base, deck;
+        addWorkshopQuad(shadow, {tl.x, tl.y + 6.5f}, {tr.x, tr.y + 6.5f},
+                         {br.x, br.y + 7.5f}, {bl.x, bl.y + 7.5f}, 6.0f);
+        addWorkshopQuad(base, {tl.x, tl.y + 4.5f}, {tr.x, tr.y + 4.5f},
+                         {br.x, br.y + 4.5f}, {bl.x, bl.y + 4.5f}, 5.5f);
+        addWorkshopQuad(deck, tl, tr, br, bl, 5.0f);
+        SolidBrush shadowBrush(Color(51, 0, 0, 0)), baseBrush(col(skin.base)), deckBrush(col(skin.deck));
+        g.FillPath(&shadowBrush, &shadow); g.FillPath(&baseBrush, &base); g.FillPath(&deckBrush, &deck);
+        Pen border(col(skin.keyBorder), 0.65f);
+        StringFormat format;
+        format.SetAlignment(StringAlignmentCenter); format.SetLineAlignment(StringAlignmentCenter);
+        format.SetFormatFlags(format.GetFormatFlags() | StringFormatFlagsNoClip);
+        const float phase = physics.marqueePhase - std::floor(physics.marqueePhase);
+        for (const auto& cap : KeyboardLayout::keycaps()) {
+            auto it = physics.keyGlow.find(cap.key);
+            float glow = it == physics.keyGlow.end() ? 0.0f : it->second;
+            float u0 = 1.0f - cap.xUnits - cap.widthUnits + 0.0028f;
+            float u1 = 1.0f - cap.xUnits - 0.0028f;
+            float v0 = 1.0f - (cap.row + 1) / 5.0f + 0.014f;
+            float v1 = 1.0f - cap.row / 5.0f - 0.014f;
+            Pt a = KeyboardLayout::screenQuadPoint(u0, v0), b = KeyboardLayout::screenQuadPoint(u1, v0);
+            Pt c = KeyboardLayout::screenQuadPoint(u1, v1), d = KeyboardLayout::screenQuadPoint(u0, v1);
+            a.y += glow * 1.9f; b.y += glow * 1.9f; c.y += glow * 1.9f; d.y += glow * 1.9f;
+            GraphicsPath key;
+            addWorkshopQuad(key, a, b, c, d, 1.5f);
+            SolidBrush fill(col(cap.isAmberAccent ? skin.accent : skin.key));
+            g.FillPath(&fill, &key);
+            if (marquee) {
+                float ku = (u0 + u1) * 0.5f, distance = std::abs(ku - phase);
+                if (distance > 0.5f) distance = 1.0f - distance;
+                if (distance < 0.24f) {
+                    float wave = std::cos(distance / 0.24f * 1.57079633f);
+                    Color rgb = hsvColor(phase + ku * 0.18f, 0.72f, 1.0f);
+                    SolidBrush light(Color((BYTE)(wave * wave * 0.24f * 255), rgb.GetR(), rgb.GetG(), rgb.GetB()));
+                    g.FillPath(&light, &key);
+                }
+            }
+            if (glow > 0.03f) {
+                SolidBrush light(eyePrimary(eyeTheme, (BYTE)(std::clamp(glow, 0.0f, 1.0f) * 0.55f * 255)));
+                g.FillPath(&light, &key);
+            }
+            g.DrawPath(&border, &key);
+            if (!showLegends) continue;
+            std::wstring legend = cap.key == PhysicalKey::Space ? L"space" : keycapLegend(cap.key);
+            switch (cap.key) {
+                case PhysicalKey::LeftControl: case PhysicalKey::RightControl: legend = L"\u2303"; break;
+                case PhysicalKey::LeftOption: case PhysicalKey::RightOption: legend = L"\u2325"; break;
+                case PhysicalKey::LeftCommand: case PhysicalKey::RightCommand: legend = L"\u2318"; break;
+                default: break;
+            }
+            float cx = (a.x + b.x + c.x + d.x) * 0.25f, cy = (a.y + b.y + c.y + d.y) * 0.25f;
+            if (cap.key == PhysicalKey::Space) {
+                Pt p = KeyboardLayout::screenQuadPoint(u0 + (u1 - u0) * 0.82f, (v0 + v1) * 0.5f);
+                cx = p.x; cy = p.y + glow * 1.9f;
+            }
+            Font* font = cachedLegendFont(legend.size() <= 1 ? 5.1f : 4.1f, FontStyleBold);
+            if (!font) continue;
+            Color inkColor = (cap.isAmberAccent || skin.darkText) ? Color(199, 36, 36, 41) : Color(209, 224, 230, 235);
+            SolidBrush ink(inkColor);
+            GraphicsState state = g.Save();
+            g.TranslateTransform(cx, cy); g.RotateTransform(180.0f);
+            if (flipped) g.ScaleTransform(-1.0f, 1.0f);
+            // Match the visible letter height, not the font em: full-size loops look heavy at ~106%.
+            const bool thinSymbol = cap.key == PhysicalKey::LeftCommand || cap.key == PhysicalKey::RightCommand ||
+                cap.key == PhysicalKey::LeftOption || cap.key == PhysicalKey::RightOption || cap.key == PhysicalKey::Enter;
+            if (thinSymbol) g.ScaleTransform(0.66f, 0.66f);
+            Pen symbolPen(inkColor, 0.55f);
+            symbolPen.SetStartCap(LineCapRound); symbolPen.SetEndCap(LineCapRound);
+            symbolPen.SetLineJoin(LineJoinRound);
+            if (cap.key == PhysicalKey::LeftCommand || cap.key == PhysicalKey::RightCommand) {
+                // One continuous outline avoids dark overlapping circle/line joins.
+                GraphicsPath command;
+                command.StartFigure();
+                command.AddLine(-0.65f, -1.325f, -0.65f, 1.325f);
+                command.AddArc(-2.0f, 0.65f, 1.35f, 1.35f, 0, 270);
+                command.AddLine(-1.325f, 0.65f, 1.325f, 0.65f);
+                command.AddArc(0.65f, 0.65f, 1.35f, 1.35f, 270, 270);
+                command.AddLine(0.65f, 1.325f, 0.65f, -1.325f);
+                command.AddArc(0.65f, -2.0f, 1.35f, 1.35f, 180, 270);
+                command.AddLine(1.325f, -0.65f, -1.325f, -0.65f);
+                command.AddArc(-2.0f, -2.0f, 1.35f, 1.35f, 90, 270);
+                command.CloseFigure();
+                g.DrawPath(&symbolPen, &command);
+            } else if (cap.key == PhysicalKey::LeftOption || cap.key == PhysicalKey::RightOption) {
+                PointF option[4] = {{-2.2f, -1.35f}, {-0.5f, -1.35f}, {1.0f, 1.35f}, {2.2f, 1.35f}};
+                g.DrawLines(&symbolPen, option, 4);
+                g.DrawLine(&symbolPen, 0.7f, -1.35f, 2.2f, -1.35f);
+            } else if (cap.key == PhysicalKey::Enter) {
+                PointF shaft[3] = {{2.4f, -1.4f}, {2.4f, 1.0f}, {-2.4f, 1.0f}};
+                PointF arrow[3] = {{-1.0f, -0.25f}, {-2.4f, 1.0f}, {-1.0f, 2.25f}};
+                g.DrawLines(&symbolPen, shaft, 3); g.DrawLines(&symbolPen, arrow, 3);
+            } else {
+                g.DrawString(legend.c_str(), -1, font, RectF(-16, -8, 32, 16), &format, &ink);
+            }
+            g.Restore(state);
+        }
+    }
+
+    static void drawKeyboard(Gdiplus::Graphics& g, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool showLegends, bool marquee, bool flipped = false, int baseModel = 0) {
+        if (baseModel == 1) { drawWorkshopKeyboard(g, physics, kbSkin, eyeTheme, showLegends, marquee, flipped); return; }
         using namespace Gdiplus;
         Pt tl = KeyboardLayout::screenQuadPoint(-0.012f, -0.04f);
         Pt tr = KeyboardLayout::screenQuadPoint(1.012f, -0.04f);
@@ -7668,7 +7805,8 @@ private:
         bool keyboardMarquee,
         bool overrideSkinIris,
         float lift,
-        bool flipped = false
+        bool flipped = false,
+        int keyboardBaseModel = 0
     ) {
         using namespace Gdiplus;
         float liftS = smoothstep(0.0f, 1.0f, lift);
@@ -8439,7 +8577,7 @@ private:
                 } else {
                     drawMouse(lg, physics, kbSkin);
                 }
-                drawKeyboard(lg, physics, kbSkin, eyeTheme, showKeyLegends, keyboardMarquee, flipped);
+                drawKeyboard(lg, physics, kbSkin, eyeTheme, showKeyLegends, keyboardMarquee, flipped, keyboardBaseModel);
                 lg.Restore(gs);
             }
 

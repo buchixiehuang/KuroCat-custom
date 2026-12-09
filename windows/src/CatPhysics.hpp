@@ -91,6 +91,7 @@ struct CatSettings {
     float scale = 1.0f;
     CatCoatTheme coatTheme = CatCoatTheme::ClassicBlack;
     KeyboardTheme keyboardTheme = KeyboardTheme::ClassicMilk;
+    int keyboardBaseModel = 0; // 0 = original mechanical, 1 = Workshop rounded
     EyeColorTheme eyeTheme = EyeColorTheme::NeonChartreuse;
     bool overrideSkinIris = false;
     // Content id (16 hex chars) of the imported .kurocat skin in use; empty = the built-in coatTheme.
@@ -171,6 +172,7 @@ struct CatSettings {
         scale            = std::clamp((float)readDword(L"ScalePct", 100) / 100.0f, 0.45f, 2.50f);
         coatTheme        = (CatCoatTheme)std::clamp((int)readDword(L"CoatTheme", 0), 0, static_cast<int>(CatCoatTheme::Tabby));
         keyboardTheme    = (KeyboardTheme)std::clamp((int)readDword(L"KeyboardTheme", 0), 0, 2);
+        keyboardBaseModel = (int)std::min<DWORD>(readDword(L"KeyboardBaseModel", 0), 1);
         eyeTheme         = (EyeColorTheme)std::clamp((int)readDword(L"EyeTheme", 0), 0, (int)EyeColorTheme::OliveGold);
         overrideSkinIris = readDword(L"OverrideSkinIris", 0) != 0;
         {
@@ -268,6 +270,7 @@ struct CatSettings {
         writeDword(L"ScalePct", (DWORD)(scale * 100.0f + 0.5f));
         writeDword(L"CoatTheme", (DWORD)coatTheme);
         writeDword(L"KeyboardTheme", (DWORD)keyboardTheme);
+        writeDword(L"KeyboardBaseModel", (DWORD)keyboardBaseModel);
         writeDword(L"EyeTheme", (DWORD)eyeTheme);
         writeDword(L"OverrideSkinIris", overrideSkinIris ? 1 : 0);
         {
